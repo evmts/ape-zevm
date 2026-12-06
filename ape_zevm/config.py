@@ -30,6 +30,14 @@ class ZevmConfig(PluginConfig):
     fork: ForkConfig = Field(default_factory=ForkConfig)
     manage_process: bool = True
     request_timeout: float = Field(10.0, gt=0, allow_inf_nan=False)
+    datadir: Path | None = None
+    storage_engine: Literal["flat_lsm", "legacy_disk"] | None = None
+    cache_mb: int | None = Field(None, ge=16)
+    history_retention: int | None = Field(None, ge=0, le=U64_MAX)
+    era1_dir: Path | None = None
+    metrics_port: int | None = Field(None, ge=1, le=65535)
+    debug_shadow_rpc: HttpUrl | None = None
+    debug_shadow_dump: Path | None = None
     extra_args: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
@@ -38,7 +46,23 @@ class ZevmConfig(PluginConfig):
             raise ValueError("Set port to the existing ZEVM listener when manage_process is false")
         if self.manage_process and self.host not in ("localhost", "127.0.0.1", "::1"):
             raise ValueError("ZEVM enables development RPCs only on a loopback listener")
-        reserved = {"--host", "--port", "--mode", "--fork-url", "--fork-block-number"}
+        if (self.storage_engine or self.cache_mb or self.era1_dir) and self.datadir is None:
+            raise ValueError("Set datadir when configuring storage_engine, cache_mb, or era1_dir")
+        reserved = {
+            "--host",
+            "--port",
+            "--mode",
+            "--fork-url",
+            "--fork-block-number",
+            "--datadir",
+            "--storage-engine",
+            "--cache-mb",
+            "--history-retention",
+            "--era1-dir",
+            "--metrics-port",
+            "--debug-shadow-rpc",
+            "--debug-shadow-dump",
+        }
         if conflict := next((v for v in self.extra_args if v.split("=")[0] in reserved), None):
             raise ValueError(f"Configure {conflict} through the provider settings")
         return self

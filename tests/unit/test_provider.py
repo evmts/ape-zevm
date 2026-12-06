@@ -175,3 +175,38 @@ def test_invalid_mutations():
         p.set_nonce("0x" + "00" * 20, -1)
     with pytest.raises(ZevmProviderError, match="32 bytes"):
         p.set_storage("0x" + "00" * 20, 0, bytes(33))
+
+
+def test_full_client_and_observability_flags(tmp_path, monkeypatch):
+    fake_bin = tmp_path / "zevm"
+    fake_bin.write_text("#!/bin/sh\nexit 0\n")
+    fake_bin.chmod(0o755)
+    monkeypatch.setenv("ZEVM_BIN", str(fake_bin))
+
+    p = networks.ethereum.local.get_provider(
+        "zevm",
+        provider_settings={
+            "datadir": str(tmp_path / "data"),
+            "storage_engine": "flat_lsm",
+            "cache_mb": 256,
+            "history_retention": 10064,
+            "era1_dir": str(tmp_path / "era1"),
+            "metrics_port": 6060,
+            "debug_shadow_rpc": "http://127.0.0.1:18545",
+            "debug_shadow_dump": str(tmp_path / "dump.json"),
+        },
+    )
+    cmd = p.build_command()
+    assert "--datadir" in cmd
+    assert "--storage-engine" in cmd and "flat_lsm" in cmd
+    assert "--cache-mb" in cmd and "256" in cmd
+    assert "--history-retention" in cmd and "10064" in cmd
+    assert "--era1-dir" in cmd
+    assert "--metrics-port" in cmd and "6060" in cmd
+    assert "--debug-shadow-rpc" in cmd
+    assert "--debug-shadow-dump" in cmd
+
+
+def test_storage_engine_requires_datadir():
+    with pytest.raises(ValueError, match="datadir"):
+        ZevmConfig(storage_engine="flat_lsm")

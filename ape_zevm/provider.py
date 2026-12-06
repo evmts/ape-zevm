@@ -145,6 +145,22 @@ class ZevmProvider(SubprocessProvider, Web3Provider, TestProviderAPI, UpstreamPr
             if not url:
                 raise ZevmProviderError("Set fork.url when pinning a fork on ethereum:local")
             args.extend(["--fork-block-number", str(cfg.fork.block_number)])
+        if cfg.datadir is not None:
+            args.extend(["--datadir", str(cfg.datadir.expanduser())])
+        if cfg.storage_engine is not None:
+            args.extend(["--storage-engine", cfg.storage_engine])
+        if cfg.cache_mb is not None:
+            args.extend(["--cache-mb", str(cfg.cache_mb)])
+        if cfg.history_retention is not None:
+            args.extend(["--history-retention", str(cfg.history_retention)])
+        if cfg.era1_dir is not None:
+            args.extend(["--era1-dir", str(cfg.era1_dir.expanduser())])
+        if cfg.metrics_port is not None:
+            args.extend(["--metrics-port", str(cfg.metrics_port)])
+        if cfg.debug_shadow_rpc is not None:
+            args.extend(["--debug-shadow-rpc", str(cfg.debug_shadow_rpc)])
+        if cfg.debug_shadow_dump is not None:
+            args.extend(["--debug-shadow-dump", str(cfg.debug_shadow_dump.expanduser())])
         return [*args, *cfg.extra_args]
 
     def _derive_accounts(self, start: int, count: int) -> list[tuple[AddressType, str]]:
