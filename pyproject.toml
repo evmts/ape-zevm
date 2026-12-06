@@ -1,0 +1,46 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ape-zevm"
+version = "0.1.0"
+description = "Ape provider for the ZEVM Ethereum development node"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{name = "TEVM / EVMts"}]
+requires-python = ">=3.10"
+dependencies = ["eth-ape>=0.8.55,<0.9", "web3>=7.16,<8", "requests>=2.28,<3"]
+
+[project.entry-points.ape]
+zevm = "ape_zevm"
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.11", "mypy>=1.15,<2", "types-requests", "build>=1"]
+
+[project.urls]
+Repository = "https://github.com/evmts/ape-zevm"
+
+[tool.setuptools]
+packages = ["ape_zevm"]
+
+[tool.setuptools.package-data]
+ape_zevm = ["py.typed"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B", "UP"]
+
+[tool.mypy]
+strict = true
+python_version = "3.10"
+plugins = ["pydantic.mypy"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "--strict-markers -ra"
