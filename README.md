@@ -2,48 +2,66 @@
 
 [![CI](https://github.com/evmts/ape-zevm/actions/workflows/ci.yml/badge.svg)](https://github.com/evmts/ape-zevm/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Run Ape contracts and tests on ZEVM, the embeddable Zig Ethereum execution client. Each managed test node gets its own loopback port, funded accounts and chain state. The provider keeps its HTTP connection open across transactions and exposes ZEVM’s snapshots, time controls, state edits and account impersonation through Ape.
+ApeWorX Python provider plugin connecting [Ape](https://apeworx.io) workflows to [ZEVM](https://zevm.sh) (`evmts/zevm`), the embeddable Zig Ethereum execution client in the **Tevm** stack. Each managed test node starts on its own loopback port with funded accounts and isolated chain state, keeps its HTTP connection pooled across transactions, and exposes ZEVM's snapshots, time controls, state edits, account impersonation, `flat_lsm` persistent storage, observability metrics, and Geth shadow-diff options through Ape.
 
 ## Quick start
 
-Install the Python plugin and put the native `zevm` executable on your path, or set `ZEVM_BIN` to its absolute path. From an Ape project, run
+Install the plugin and place the native `zevm` binary on `PATH`, or point `ZEVM_BIN` (or `zevm.binary_path` in `ape-config.yaml`) to its path:
 
 ```sh
 pip install ape-zevm
 ape test --network ethereum:local:zevm
 ```
 
-To build the executable from a ZEVM checkout, provision its pinned dependencies and use its pinned Zig toolchain.
+To build `zevm` from a [ZEVM checkout](https://github.com/evmts/zevm), run its source build script (which provisions pinned `voltaire`, `guillotine`, and `guillotine-mini` checkouts into `.deps/` and invokes Zig `0.15.2`):
 
 ```sh
-bash tools/checkout-native.sh --with-guillotine
-zig build -Doptimize=ReleaseFast
+bash tools/build.sh -Doptimize=ReleaseFast
 export ZEVM_BIN="$PWD/zig-out/bin/zevm"
 ```
 
-See the [ZEVM build prerequisites](https://github.com/evmts/zevm#readme).
+See the [ZEVM installation guide](https://zevm.sh/docs/quickstart/installation/) for prerequisites (Zig `0.15.2`, Rust/Cargo, and `jj`).
 
 ## Working with the chain
 
 ```python
 from ape import accounts, chain, networks
+from ape.exceptions import ContractLogicError
+from ape_zevm.exceptions import ZevmNotFoundError, ZevmProviderError
 
-with networks.ethereum.local.use_provider("zevm", disconnect_after=True) as node:
-    alice, bob = accounts.test_accounts[:2]
-    checkpoint = chain.snapshot()
-    alice.transfer(bob, "1 ether")
-    chain.pending_timestamp += 3600
-    chain.mine()
-    chain.restore(checkpoint)
+try:
+    with networks.ethereum.local.use_provider("zevm", disconnect_after=True) as node:
+        alice, bob = accounts.test_accounts[:2]
+        checkpoint = chain.snapshot()
+        alice.transfer(bob, "1 ether")
+        chain.pending_timestamp += 3600
+        chain.mine()
+        chain.restore(checkpoint)
+except ZevmNotFoundError:
+    # `zevm` binary not found via binary_path, ZEVM_BIN, or PATH
+    raise
+except ContractLogicError as err:
+    # Reverted call or transaction decoded from Solidity Error(string), Panic(uint256), or custom error bytes
+    print(err)
+except ZevmProviderError:
+    # RPC error, invalid snapshot ID, or transport failure
+    raise
 ```
 
-`set_balance(address, wei)`, `set_nonce(address, nonce)`, `set_code(address, bytecode)` and `set_storage(address, slot, value)` edit local state. Use `unlock_account(address)` and `relock_account(address)` to control impersonation. Read-only calls that revert raise Ape’s `ContractLogicError` with the Solidity error string, panic code or custom error bytes.
+Provider methods on `node`:
 
-ZEVM serves its latest block for the RPC tag `pending`. For Ape’s pending timestamp the provider tracks its own one-shot timestamp and time-offset changes across mining and snapshot restoration. Use the same provider instance for time controls. Changes made by a separate RPC client and clock differences on a remote host can affect this estimate.
+- **State edits:** `set_balance(address, wei)`, `set_nonce(address, nonce)`, `set_code(address, bytecode)`, and `set_storage(address, slot, value)` (32-byte max `HexBytes`).
+- **Impersonation:** `unlock_account(address)` and `relock_account(address)`.
+- **Mining & time:** `auto_mine` (get/set), `mine(num_blocks=1, interval=None)`, `set_timestamp(new_timestamp)`, `increase_time(seconds)`, and `pending_timestamp`.
+- **Snapshots & forks:** `snapshot()`, `restore(snapshot_id)`, and `reset_fork(block_number=None)`.
+
+Read-only calls and transactions that revert raise Ape's `ContractLogicError` with the decoded Solidity error string (`0x08c379a0`), panic description (`0x4e487b71`), or raw custom error hex. Startup, readiness, and port-bind failures raise `ZevmSubprocessError` (or `ZevmNotFoundError` when the executable cannot be resolved).
+
+ZEVM serves its latest block for the RPC tag `pending`. For Ape's `pending_timestamp`, `ape-zevm` tracks its own one-shot timestamp and time-offset changes across mining and snapshot restoration. Use the same provider instance for time controls; changes made by a separate RPC client or clock drift on a remote host can affect this estimate.
 
 ## Configuration
 
-A default `ape-config.yaml` can be as small as
+A minimal `ape-config.yaml`:
 
 ```yaml
 ethereum:
@@ -51,25 +69,55 @@ ethereum:
     default_provider: zevm
 ```
 
-| Key under `zevm` | Default | Meaning |
-| --- | --- | --- |
-| `host` | `127.0.0.1` | RPC host. Managed nodes use loopback. |
-| `port` | `0` | Kernel-assigned port. Set a port to use a stable endpoint. |
-| `binary_path` | unset | Takes precedence over `ZEVM_BIN`, then `zevm` on PATH. |
-| `manage_process` | `true` | Set to `false` with an explicit port to attach to a running ZEVM. |
-| `request_timeout` | `10` | Timeout in seconds for readiness and HTTP requests. |
-| `evm_version` | node default | Pin Paris, Shanghai, Cancun, Prague or Osaka using the lowercase name. |
-| `gas_limit` | node default | Positive block gas limit. |
-| `mnemonic` | `test` × 11 followed by `junk` | Public development mnemonic for Ape signing accounts. |
-| `hd_path` | `m/44'/60'/0'/0` | Derivation root. Ape appends the account index. |
-| `number_of_accounts` | `10` | Number of funded Ape signing accounts. |
-| `fork.url` | fork network’s Ape upstream | HTTP(S) endpoint. Set it explicitly when forking from `ethereum:local`. |
-| `fork.block_number` | upstream head | Nonnegative upstream block, including genesis. |
-| `extra_args` | `[]` | Additional ZEVM CLI arguments, one token per entry. |
+All keys under `zevm` are validated strictly (`extra="forbid"`):
 
-ZEVM exposes ten fixed node-managed signers through `eth_accounts`. With a custom wallet, ape-zevm derives the signing accounts in Python and funds them through a temporary genesis allocation. Each starts with 10,000 ETH. When changing the count, also set Ape’s `test.number_of_accounts` to the same value for iteration over `accounts.test_accounts`.
+| Key under `zevm` | Default | ZEVM CLI flag | Meaning |
+| --- | --- | --- | --- |
+| `host` | `127.0.0.1` | `--host` | RPC bind host. Managed nodes must use loopback (`127.0.0.1`, `localhost`, or `::1`). |
+| `port` | `0` | `--port` | Kernel-assigned port (`0`–`65535`). Must be non-zero when `manage_process` is `false`. |
+| `binary_path` | unset | — | Executable path; takes precedence over `ZEVM_BIN`, then `zevm` on `PATH`. |
+| `manage_process` | `true` | — | Set to `false` with an explicit `port` to attach to an already-running ZEVM listener. |
+| `request_timeout` | `10.0` | — | Positive timeout in seconds for readiness polling and HTTP RPC requests. |
+| `evm_version` | node default | `--config` | Pin `paris`, `shanghai`, `cancun`, `prague`, or `osaka` via a temporary node config. |
+| `gas_limit` | node default | `--block-gas-limit` | Positive block gas limit (`1` to `2^64 - 1`). |
+| `mnemonic` | `test` × 11 + `junk` | `--genesis` | Development mnemonic for Ape signing accounts. |
+| `hd_path` | `m/44'/60'/0'/0` | `--genesis` | Derivation root; Ape appends the account index. |
+| `number_of_accounts` | `10` | `--genesis` | Positive count of funded Ape signing accounts (`10,000 ETH` each). |
+| `fork.url` | upstream provider URL | `--fork-url` | HTTP(S) upstream endpoint. Required explicitly when pinning `fork.block_number` on `ethereum:local`. |
+| `fork.block_number` | upstream head | `--fork-block-number` | Non-negative upstream block number (`0` to `2^64 - 1`). |
+| `datadir` | unset | `--datadir` | Directory for persistent disk state. Required when setting `storage_engine`, `cache_mb`, or `era1_dir`. |
+| `storage_engine` | node default | `--storage-engine` | Disk storage backend: `flat_lsm` or `legacy_disk`. Requires `datadir`. |
+| `cache_mb` | node default | `--cache-mb` | Bounded RAM cache budget in MiB (`>= 16`). Requires `datadir`. |
+| `history_retention` | node default | `--history-retention` | Blocks of historical state retained (`0` to `2^64 - 1`). |
+| `era1_dir` | unset | `--era1-dir` | Directory of pre-Merge `.era1` files for historical import. Requires `datadir`. |
+| `metrics_port` | unset | `--metrics-port` | Port (`1`–`65535`) forwarded for Prometheus/observability metrics (requires a `zevm` build supporting `--metrics-port`). |
+| `debug_shadow_rpc` | unset | `--debug-shadow-rpc` | HTTP(S) reference RPC URL (e.g. Geth) forwarded for live shadow-diff verification (requires a `zevm` build supporting `--debug-shadow-rpc`). |
+| `debug_shadow_dump` | unset | `--debug-shadow-dump` | Output path forwarded for shadow-diff mismatch dumps (requires a `zevm` build supporting `--debug-shadow-dump`). |
+| `extra_args` | `[]` | *(appended)* | Additional ZEVM CLI arguments, one token per entry. |
+
+`extra_args` rejects flags managed by dedicated config keys (`--host`, `--port`, `--mode`, `--fork-url`, `--fork-block-number`, `--datadir`, `--storage-engine`, `--cache-mb`, `--history-retention`, `--era1-dir`, `--metrics-port`, `--debug-shadow-rpc`, `--debug-shadow-dump`) with a `ValidationError`.
+
+ZEVM exposes ten fixed node-managed signers through `eth_accounts`. When `mnemonic`, `hd_path`, or `number_of_accounts` differs from the defaults, `ape-zevm` derives the accounts in Python and funds them with `10,000 ETH` each via a temporary `--genesis` file. When changing `number_of_accounts`, also set Ape's `test.number_of_accounts` to match so `accounts.test_accounts` iterates over the full set.
+
+### Persistent storage (`flat_lsm`), observability, and Geth shadow-diff
+
+```yaml
+zevm:
+  datadir: ~/.local/share/ape-zevm/dev
+  storage_engine: flat_lsm
+  cache_mb: 256
+  history_retention: 10064
+  era1_dir: /path/to/era1
+  metrics_port: 6060
+  debug_shadow_rpc: http://127.0.0.1:18545
+  debug_shadow_dump: ./shadow-diff-dump.json
+```
+
+Configuring `storage_engine`, `cache_mb`, or `era1_dir` without `datadir` fails validation immediately (`ValueError`).
 
 ### Forking
+
+`ape-zevm` registers `ZevmForkProvider` for every `<network>-fork` in `ape_ethereum` (such as `mainnet-fork` and `sepolia-fork`):
 
 ```yaml
 zevm:
@@ -82,7 +130,19 @@ zevm:
 ape test --network ethereum:mainnet-fork:zevm
 ```
 
-Select `ethereum:sepolia-fork:zevm` for a Sepolia upstream. Inside a fork, `node.reset_fork()` clears local changes and keeps the current pin. Pass `block_number=...` to move it. A reset invalidates existing snapshots.
+Use `ethereum:sepolia-fork:zevm` for a Sepolia upstream. Inside a fork, `node.reset_fork()` clears local edits at the current pin, and `node.reset_fork(block_number=...)` moves the pin. Resetting a fork invalidates prior snapshots.
+
+## How `ape-zevm` fits in the Tevm stack
+
+`ape-zevm` is the Python / ApeWorX provider layer in the **Tevm (`evmts/*`)** Ethereum stack:
+
+| Layer | Project | Role |
+| --- | --- | --- |
+| **Primitives & Crypto** | [Voltaire](https://voltaire.tevm.sh) ([`evmts/voltaire`](https://github.com/evmts/voltaire)) | Ethereum primitives and native cryptography powering ZEVM |
+| **EVM Engines** | [Guillotine](https://guillotine.tevm.sh) ([`evmts/guillotine`](https://github.com/evmts/guillotine)) & [guillotine-mini](https://mini.tevm.sh) ([`evmts/guillotine-mini`](https://github.com/evmts/guillotine-mini)) | High-performance Zig EVM (default 64-bit native backend in ZEVM) and spec-first reference Zig EVM (32-bit/WASM & opcode tracing) |
+| **Execution Nodes & Plugins** | [ZEVM](https://zevm.sh) ([`evmts/zevm`](https://github.com/evmts/zevm)), **`ape-zevm`** (this repo), [Tevm](https://tevm.sh) ([`evmts/tevm`](https://github.com/evmts/tevm)), [`evmts/tevm-effect`](https://github.com/evmts/tevm-effect) | Embeddable Zig execution & light client, ApeWorX Python provider, and TypeScript / Effect-native Ethereum nodes |
+| **App Frameworks** | [Stax](https://stack.tevm.sh) ([`evmts/stax`](https://github.com/evmts/stax)) & [Tevm Games](https://games.tevm.sh) ([`evmts/tevm-games`](https://github.com/evmts/tevm-games)) | Local-first, agentic full-stack Ethereum framework, Simulator Studio, wallet browser, and verifiable state-channel arcade |
+| **Benchmarks** | [`evmts/evm-client-benchmarks`](https://github.com/evmts/evm-client-benchmarks) & [`evmts/benchmark-methodology`](https://github.com/evmts/benchmark-methodology) | Full-client Ethereum benchmarks across Geth, Reth, Nethermind, Besu, Erigon, Ethrex, and ZEVM |
 
 ## Benchmark
 
@@ -93,13 +153,13 @@ Select `ethereum:sepolia-fork:zevm` for a Sepolia upstream. Inside a fork, `node
 | 100 ETH transfers | 488.84 | 659.37 |
 | Deploy + receipt + call | 6.52 | 6.96 |
 
-Medians of seven alternating runs on an Apple M3 Max, macOS 26.2, Python 3.12.10, eth-ape 0.8.55 and Web3.py 7.16.0. ZEVM 0.1.0 was built with Zig 0.15.2 in ReleaseFast mode from local working revision `3583d6e334a9` (parent `a0139456cb83`), with Guillotine pinned to `884b35d70bbd`. Anvil was 1.5.1-stable (`b0a9dd9c`). Both ran Cancun on fresh in-memory chains.
+Medians of seven alternating runs on an Apple M3 Max, macOS 26.2, Python 3.12.10, eth-ape 0.8.55, and Web3.py 7.16.0. ZEVM 0.1.0 was built with Zig 0.15.2 in ReleaseFast mode from local working revision `3583d6e334a9` (parent `a0139456cb83`), with Guillotine pinned to `884b35d70bbd`. Anvil was 1.5.1-stable (`b0a9dd9c`). Both ran Cancun on fresh in-memory chains.
 
-Boot timing starts before client startup and ends after the first successful RPC and client setup. It includes Ape’s provider connect hook for ZEVM and the Python Web3 harness for Anvil. Interpreter startup and plugin discovery are outside the timer. Both clients use pooled loopback HTTP and the same Web3 JSON-RPC workload. Each transfer sends one wei and waits for a successful receipt before the next send. The deployment workload reads the receipt and checks that the contract returns 42.
+Boot timing starts before client startup and ends after the first successful RPC and client setup. It includes Ape's provider connect hook for ZEVM and the Python Web3 harness for Anvil. Interpreter startup and plugin discovery are outside the timer. Both clients use pooled loopback HTTP and the same Web3 JSON-RPC workload. Each transfer sends one wei and waits for a successful receipt before the next send. The deployment workload reads the receipt and checks that the contract returns 42.
 
 ## Development
 
-Use Python 3.10 or newer, the ZEVM binary above and Foundry’s `anvil` on PATH for the differential test and benchmark.
+Requires Python 3.10+, a `zevm` executable (on `PATH` or via `ZEVM_BIN`), and Foundry's `anvil` on `PATH` for the differential test and benchmark (`tests/integration/test_anvil.py` and `benchmarks/bench_vs_anvil.py`).
 
 ```sh
 python3 -m venv .venv
@@ -113,4 +173,8 @@ python -m build --wheel
 python benchmarks/bench_vs_anvil.py --rounds 7
 ```
 
-Run `pytest tests/unit` for the Python-only suite. CI runs it on Python 3.10–3.13 and verifies plugin registration from the installed wheel.
+Run `pytest tests/unit` for the Python-only suite (no `zevm` or `anvil` binary required). CI (`.github/workflows/ci.yml`) runs lint, strict mypy, `pytest tests/unit`, and wheel registration checks on Python 3.10–3.13.
+
+## License
+
+[MIT](LICENSE)
