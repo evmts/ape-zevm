@@ -1,0 +1,18 @@
+name: RPC properties
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "12 4 * * *"
+permissions:
+  contents: read
+jobs:
+  properties:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e '.[dev]'
+      - run: pytest tests/unit/test_properties.py --hypothesis-show-statistics

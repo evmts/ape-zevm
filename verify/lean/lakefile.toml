@@ -1,0 +1,6 @@
+name = "provider"
+defaultTargets = ["Restore", "Options"]
+[[lean_lib]]
+name = "Restore"
+[[lean_lib]]
+name = "Options"

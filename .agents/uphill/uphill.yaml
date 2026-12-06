@@ -1,0 +1,7 @@
+provider:
+  title: Provider safety
+  run: bash .uphill/metrics.sh
+  audit-drift:
+    description: Keep the provider module inventory and review hashes current.
+  model-drift:
+    description: Review the solver models whenever provider or config code changes.

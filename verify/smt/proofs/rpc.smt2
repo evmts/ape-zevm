@@ -1,0 +1,12 @@
+(set-logic QF_LIA)
+(declare-const err Bool)
+(declare-const result Bool)
+(declare-const revertError Bool)
+; 0 success, 1 provider failure, 2 revert
+(define-fun outcome () Int (ite err (ite revertError 2 1) (ite result 0 1)))
+(push)
+(assert (and err result (= outcome 2)))
+(check-sat)
+(pop)
+(assert (distinct (= outcome 0) (and result (not err))))
+(check-sat)

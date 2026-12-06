@@ -270,8 +270,11 @@ class ZevmProvider(SubprocessProvider, Web3Provider, TestProviderAPI, UpstreamPr
             reply = self.web3.provider.make_request(RPCEndpoint(rpc), list(parameters or ()))
         except (requests.RequestException, ValueError) as err:
             raise ZevmProviderError(f"{rpc} transport failure: {err}") from err
-        if error := reply.get("error"):
-            if isinstance(error, dict):
+        if not isinstance(reply, dict):
+            raise ZevmProviderError(f"{rpc} response must be an object")
+        if "error" in reply:
+            error = reply["error"]
+            if isinstance(error, dict) and isinstance(error.get("message", ""), str):
                 if error.get("code") == 3 or "revert" in error.get("message", "").lower():
                     raise Web3Revert(error.get("message"), data=error.get("data"))
             raise ZevmProviderError(f"{rpc} failed: {error}")

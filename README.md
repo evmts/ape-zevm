@@ -178,3 +178,20 @@ Run `pytest tests/unit` for the Python-only suite (no `zevm` or `anvil` binary r
 ## License
 
 [MIT](LICENSE)
+
+## Verification and safety
+
+| Cloudflare check | Evidence |
+| --- | --- |
+| Unit tests | 30 passed, including 1,000 RPC examples, 1,000 restore examples and 8 option combinations |
+| Lean | Options and Restore prove the storage requirement, override exclusion and snapshot membership under single and nested restores |
+| Z3 | 3 models returned sat for witnesses and unsat for counterexamples |
+| [Safety audit](SAFETY.md) | 5 Python modules matched their review hashes |
+| Native benchmark | Alternating fresh processes, cold boot and pooled operations. Reports median, p95, p99 and IQR in milliseconds. Each round checks restores, settlement and contract output. |
+
+Run `bash scripts/verify.sh` after installing development dependencies, elan
+and Z3. It checks source and model hashes, tests rejection of a modified pin,
+builds Lean and compares pruning against the Python provider. The proofs
+cover abstract decisions. Hashes flag changes for review and do not establish
+equivalence. Run `pytest --hypothesis-show-statistics` for live parity and
+property tests with both native clients installed.

@@ -153,13 +153,22 @@ def main():
     for i in range(args.rounds):
         for name in clients if i % 2 == 0 else reversed(clients):
             samples[name].append(measure(clients[name]))
-    print("| Operation (median ms) | ape-zevm | Anvil |")
+    print("| Operation (median / p95 / p99 / IQR ms) | ape-zevm | Anvil |")
     print("| --- | ---: | ---: |")
     for i, label in enumerate(
         ("Boot to RPC", "100 snapshot/revert pairs", "100 ETH transfers", "Deploy + receipt + call")
     ):
-        values = [statistics.median(sample[i] for sample in samples[name]) for name in clients]
-        print(f"| {label} | {values[0]:.2f} | {values[1]:.2f} |")
+        values = []
+        for name in clients:
+            data = [sample[i] for sample in samples[name]]
+            q = (
+                statistics.quantiles(data, n=100, method="inclusive")
+                if len(data) > 1
+                else data * 99
+            )
+            stats = statistics.median(data), q[94], q[98], q[74] - q[24]
+            values.append(" / ".join(f"{v:.2f}" for v in stats))
+        print(f"| {label} | {values[0]} | {values[1]} |")
 
 
 if __name__ == "__main__":
