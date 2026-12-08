@@ -6,12 +6,14 @@ ApeWorX Python provider plugin connecting [Ape](https://apeworx.io) workflows to
 
 ## Quick start
 
-Install the plugin and place the native `zevm` binary on `PATH`, or point `ZEVM_BIN` (or `zevm.binary_path` in `ape-config.yaml`) to its path:
+Install the plugin from GitHub and place the native `zevm` binary on `PATH`, or point `ZEVM_BIN` (or `zevm.binary_path` in `ape-config.yaml`) to its path:
 
 ```sh
-pip install ape-zevm
+pip install "ape-zevm @ git+https://github.com/evmts/ape-zevm"
 ape test --network ethereum:local:zevm
 ```
+
+`ape-zevm` is not on PyPI yet, so a plain `pip install` of the bare name fails. `ape plugins list` shows `zevm` once the install succeeds.
 
 To build `zevm` from a [ZEVM checkout](https://github.com/evmts/zevm), run its source build script (which provisions pinned `voltaire`, `guillotine`, and `guillotine-mini` checkouts into `.deps/` and invokes Zig `0.15.2`):
 
@@ -144,6 +146,18 @@ Use `ethereum:sepolia-fork:zevm` for a Sepolia upstream. Inside a fork, `node.re
 | **App Frameworks** | [Stax](https://stack.tevm.sh) ([`evmts/stax`](https://github.com/evmts/stax)) & [Tevm Games](https://games.tevm.sh) ([`evmts/tevm-games`](https://github.com/evmts/tevm-games)) | Local-first, agentic full-stack Ethereum framework, Simulator Studio, wallet browser, and verifiable state-channel arcade |
 | **Benchmarks** | [`evmts/evm-client-benchmarks`](https://github.com/evmts/evm-client-benchmarks) & [`evmts/benchmark-methodology`](https://github.com/evmts/benchmark-methodology) | Full-client Ethereum benchmarks across Geth, Reth, Nethermind, Besu, Erigon, Ethrex, and ZEVM |
 
+## Use from a coding agent
+
+[`skills/ape-zevm/SKILL.md`](skills/ape-zevm/SKILL.md) teaches a coding agent to install the plugin, check a setup without starting a node, write the `zevm` section of `ape-config.yaml`, and read the plugin's errors. Install it into Claude Code, Codex, Cursor or any agent the [skills CLI](https://github.com/vercel-labs/skills) supports:
+
+```sh
+npx skills add evmts/ape-zevm
+```
+
+There is no MCP server here. The plugin runs inside the Ape process, so an agent drives it with `ape` commands and Python. To inspect a running node from an agent, use `zevm mcp` from [`evmts/zevm`](https://github.com/evmts/zevm).
+
+`tests/unit/test_skill.py` runs the skill's offline examples and holds its settings table, this README's settings table and every YAML example to `ZevmConfig`.
+
 ## Benchmark
 
 | Operation (median ms) | ape-zevm | Anvil |
@@ -183,7 +197,7 @@ Run `pytest tests/unit` for the Python-only suite (no `zevm` or `anvil` binary r
 
 | Cloudflare check | Evidence |
 | --- | --- |
-| Unit tests | 30 passed, including 1,000 RPC examples, 1,000 restore examples and 8 option combinations |
+| Unit tests | 41 passed, including 1,000 RPC examples, 1,000 restore examples and 8 option combinations |
 | Lean | Options and Restore prove the storage requirement, override exclusion and snapshot membership under single and nested restores |
 | Z3 | 3 models returned sat for witnesses and unsat for counterexamples |
 | [Safety audit](SAFETY.md) | 5 Python modules matched their review hashes |
