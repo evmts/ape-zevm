@@ -65,6 +65,10 @@ def test_state_time_mining_and_snapshot():
         assert p.get_balance(addr) == 12 and p.get_nonce(addr) == 7
         assert p.get_code(addr) == bytes.fromhex("602a")
         assert int.from_bytes(p.get_storage(addr, 2), "big") == 0x45
+        p.set_storage(addr, 2, HexBytes(b""))
+        assert p.get_storage(addr, 2) == bytes(32)
+        p.set_storage(addr, 2, HexBytes(b"\x00\x45"))
+        assert p.get_storage(addr, 2) == (0x45).to_bytes(32, "big")
         p.restore(start)
         assert p.get_balance(addr) == 10_000 * 10**18 and p.get_nonce(addr) == 0
         assert p.get_code(addr) == b"" and int.from_bytes(p.get_storage(addr, 2), "big") == 0

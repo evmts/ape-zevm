@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 import pytest
+from hexbytes import HexBytes
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 from pydantic import ValidationError
@@ -102,7 +103,7 @@ def test_nested_restore(keys):
         make_request=lambda method, params: True,
     )
     # Reverting a child must leave its older parent available, in insertion order.
-    for cut in sorted(keys[:2], reverse=True):
+    for cut in sorted(keys, reverse=True):
         state._transaction_trace_cache["cached"] = True
         ZevmProvider.restore(state, hex(cut))
         assert (state._next_time, state._offset) == times[cut]
@@ -132,3 +133,25 @@ def test_options(engine, cache, era, directory, override):
             ZevmConfig.model_validate(config)
     else:
         ZevmConfig.model_validate(config)
+
+
+@settings(max_examples=1000, deadline=None, derandomize=True)
+@given(st.integers(0, 2**256 - 1), st.binary(max_size=32))
+@example(0, b"")
+@example(7, b"\x00\x45")
+@example(2**256 - 1, b"\xff" * 32)
+def test_storage_rpc_words(slot, value):
+    requests = []
+
+    class Recorder:
+        _changed = ZevmProvider._changed
+
+        def make_request(self, method, params):
+            requests.append((method, params))
+            return True
+
+    address = "0x" + "11" * 20
+    ZevmProvider.set_storage(Recorder(), address, slot, HexBytes(value))
+    slot_word = "0x" + slot.to_bytes(32, "big").hex()
+    value_word = "0x" + value.rjust(32, b"\x00").hex()
+    assert requests == [("zevm_setStorageAt", (address, slot_word, value_word))]

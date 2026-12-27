@@ -41,3 +41,17 @@ theorem restore_eq_self_iff (ids : List Nat) (cut : Nat) :
       simp [hk, tail]
 
 example : restore [4, 2, 1, 3, 2, 0, 3] 3 = [2, 1, 2, 0] := by decide
+
+/-- Only the least cut matters for local pruning after any nonempty sequence
+    of successful restores. This does not assert that a node accepts a stale ID. -/
+theorem restore_trace (ids : List Nat) (first : Nat) (rest : List Nat) :
+    rest.foldl restore (restore ids first) = restore ids (rest.foldl min first) := by
+  induction rest generalizing first with
+  | nil => rfl
+  | cons cut cuts ih =>
+    simp only [List.foldl_cons, nested_eq]
+    exact ih (min first cut)
+
+theorem restore_idempotent (ids : List Nat) (cut : Nat) :
+    restore (restore ids cut) cut = restore ids cut := by
+  simpa using nested_eq ids cut cut
