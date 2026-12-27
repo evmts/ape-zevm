@@ -170,6 +170,60 @@ def test_vm_error_decoding(data, message):
     assert decoded.base_err is error
 
 
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        None,
+        [],
+        {},
+        {"forkUrl": None, "forkFollow": False},
+        {"forkUrl": 1, "forkFollow": True},
+        {"forkUrl": "http://upstream.example"},
+        {"forkUrl": "http://upstream.example", "forkFollow": 1},
+    ],
+)
+def test_reset_fork_rejects_invalid_metadata(monkeypatch, metadata):
+    calls = []
+
+    def request(self, method, params=None):
+        calls.append((method, params))
+        return metadata if method == "zevm_metadata" else True
+
+    monkeypatch.setattr(ZevmProvider, "make_request", request)
+    provider = networks.ethereum.local.get_provider("zevm")
+    provider._offset = 7
+    provider._snapshot_times[1] = (None, 7)
+    with pytest.raises(ZevmProviderError):
+        provider.reset_fork(12)
+    assert calls == [("zevm_metadata", None)]
+    assert provider._offset == 7
+    assert provider._snapshot_times == {1: (None, 7)}
+
+
+@pytest.mark.parametrize("follow", [True, False])
+def test_reset_fork_forwards_valid_metadata(monkeypatch, follow):
+    calls = []
+    url = "http://upstream.example"
+
+    def request(self, method, params=None):
+        calls.append((method, params))
+        if method == "zevm_metadata":
+            return {"forkUrl": url, "forkFollow": follow}
+        return True
+
+    monkeypatch.setattr(ZevmProvider, "make_request", request)
+    provider = networks.ethereum.local.get_provider("zevm")
+    provider._offset = 7
+    provider._snapshot_times[1] = (None, 7)
+    provider.reset_fork(12)
+    assert calls == [
+        ("zevm_metadata", None),
+        ("zevm_reset", ({"url": url, "blockNumber": "0xc", "follow": follow},)),
+    ]
+    assert provider._offset == 0
+    assert not provider._snapshot_times
+
+
 def test_invalid_mutations():
     p = networks.ethereum.local.get_provider("zevm")
     with pytest.raises(ZevmProviderError, match="unsigned"):

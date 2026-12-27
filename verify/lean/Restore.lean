@@ -24,4 +24,20 @@ theorem nested_eq (ids : List Nat) (a b : Nat) :
     by_cases ha : k < a <;> by_cases hb : k < b <;>
       simp [h, ha, hb, ih]
 
+/-- A restore preserves the exact history iff every ID is below the cut. -/
+theorem restore_eq_self_iff (ids : List Nat) (cut : Nat) :
+    restore ids cut = ids ↔ ∀ k ∈ ids, k < cut := by
+  constructor
+  · intro heq k hk
+    have h : k ∈ restore ids cut := heq.symm ▸ hk
+    exact ((retained ids cut k).mp h).2
+  · induction ids with
+    | nil => intro _; rfl
+    | cons k ks ih =>
+      intro h
+      have hk : k < cut := h k (by simp)
+      have tail : restore ks cut = ks := ih (fun x hx => h x (by simp [hx]))
+      unfold restore at tail ⊢
+      simp [hk, tail]
+
 example : restore [4, 2, 1, 3, 2, 0, 3] 3 = [2, 1, 2, 0] := by decide

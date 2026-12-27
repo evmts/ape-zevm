@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, cast
@@ -404,13 +404,19 @@ class ZevmProvider(SubprocessProvider, Web3Provider, TestProviderAPI, UpstreamPr
         params = []
         if block_number is not None:
             metadata = self.make_request("zevm_metadata")
-            if not (url := metadata["forkUrl"]):
+            if not isinstance(metadata, Mapping):
+                raise ZevmProviderError("Invalid ZEVM fork metadata")
+            url = metadata.get("forkUrl")
+            if url is None or url == "":
                 raise ZevmProviderError("Connect to a fork before specifying a reset block")
+            follow = metadata.get("forkFollow")
+            if not isinstance(url, str) or not isinstance(follow, bool):
+                raise ZevmProviderError("Invalid ZEVM fork metadata")
             params.append(
                 {
                     "url": url,
                     "blockNumber": quantity(block_number, 64),
-                    "follow": metadata["forkFollow"],
+                    "follow": follow,
                 }
             )
         self._changed("zevm_reset", *params)

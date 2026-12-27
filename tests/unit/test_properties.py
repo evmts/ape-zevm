@@ -56,6 +56,26 @@ def test_restore(keys, cut, success):
         assert state._transaction_trace_cache == {"cached": True}
 
 
+@settings(max_examples=250, deadline=None, derandomize=True)
+@given(
+    st.lists(st.integers(0, 2**256 - 1), max_size=32, unique=True),
+    st.integers(0, 2**256 - 1),
+)
+@example([], 0)
+@example([2**64, 0, 9], 2**64)
+@example([2**64, 0, 9], 2**64 + 1)
+def test_restore_preserves_history_iff(keys, cut):
+    # Compare the Lean identity law with successful restores from binary IDs.
+    state = SimpleNamespace(
+        _snapshot_times={k: (None, k) for k in keys},
+        _transaction_trace_cache={},
+        make_request=lambda method, params: True,
+    )
+    before = list(state._snapshot_times.items())
+    ZevmProvider.restore(state, cut.to_bytes(32, "big"))
+    assert (list(state._snapshot_times.items()) == before) == all(k < cut for k in keys)
+
+
 def test_restore_bytes():
     requests = []
     state = SimpleNamespace(

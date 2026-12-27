@@ -134,7 +134,7 @@ zevm:
 ape test --network ethereum:mainnet-fork:zevm
 ```
 
-Use `ethereum:sepolia-fork:zevm` for a Sepolia upstream. Inside a fork, `node.reset_fork()` clears local edits at the current pin, and `node.reset_fork(block_number=...)` moves the pin. Resetting a fork invalidates prior snapshots.
+Use `ethereum:sepolia-fork:zevm` for a Sepolia upstream. Inside a fork, `node.reset_fork()` clears local edits at the current pin, and `node.reset_fork(block_number=...)` moves the pin. Resetting a fork invalidates prior snapshots. A block-specific reset requires a fork URL and a boolean follow flag from ZEVM. If that metadata is missing or malformed, the provider raises `ZevmProviderError` before sending the reset.
 
 ## How `ape-zevm` fits in the Tevm stack
 
@@ -197,17 +197,17 @@ Run `pytest tests/unit` for the Python-only suite (no `zevm` or `anvil` binary r
 
 ## Verification and safety
 
-| Cloudflare check | Evidence |
+| Check | Evidence |
 | --- | --- |
-| Unit tests | 102 passed, including 48 option combinations, binary snapshot IDs and managed startup failures |
-| Lean | Options and Restore prove the storage requirement, override exclusion and snapshot membership under single and nested restores |
+| Unit tests | Cover 48 option combinations, binary snapshot IDs, malformed fork metadata and managed startup failures |
+| Lean | Options and Restore prove the storage requirement, override exclusion and snapshot membership under single and nested restores. A restore preserves the exact list if and only if every ID is below the cut |
 | Z3 | 3 models returned sat for witnesses and unsat for counterexamples |
 | [Safety audit](SAFETY.md) | 5 Python modules matched their review hashes |
 | Native benchmark | Alternating fresh processes, cold boot and pooled operations. Reports median, p95, p99 and IQR in milliseconds. Each round checks restores, settlement and contract output. |
 
 Run `bash scripts/verify.sh` after installing development dependencies, elan
 and Z3. It checks source and model hashes, tests rejection of a modified pin,
-builds Lean and compares pruning against the Python provider. The proofs
+builds Lean and compares pruning against the Python provider for 257 dense and nine sparse histories. The proofs
 cover abstract decisions. Hashes flag changes for review and do not establish
 equivalence. Run `pytest --hypothesis-show-statistics` for live parity and
 property tests with both native clients installed.

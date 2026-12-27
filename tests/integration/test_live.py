@@ -151,6 +151,9 @@ def test_external_attach_port_collision_and_fork():
                 "eth_sendTransaction", [transaction(sender, to=target, gas="0x5208", value=value)]
             )
         assert source.get_balance(target) == 3
+        with pytest.raises(ZevmProviderError, match="Connect to a fork"):
+            source.reset_fork(1)
+        assert source.get_balance(target) == 3
         with connected(
             networks.ethereum.mainnet_fork, fork={"url": source.uri, "block_number": 1}
         ) as fork:
