@@ -70,6 +70,14 @@ def test_state_time_mining_and_snapshot():
         assert p.get_code(addr) == b"" and int.from_bytes(p.get_storage(addr, 2), "big") == 0
         with pytest.raises(ZevmProviderError, match="snapshot"):
             p.restore(start)
+        # A rejected child revert must leave the next scheduled block intact.
+        scheduled = p.pending_timestamp + 600
+        p.set_timestamp(scheduled)
+        with pytest.raises(ZevmProviderError, match="snapshot"):
+            p.restore(after_set)
+        assert p.pending_timestamp == scheduled
+        p.mine()
+        assert p.get_block("latest").timestamp == scheduled
         p.auto_mine = False
         assert p.auto_mine is False
         p.auto_mine = True

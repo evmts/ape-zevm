@@ -13,3 +13,4 @@ if (cd "$tmp" && python3 "$runner" --check); then
 fi
 (cd verify/lean && lake build)
 (cd verify/lean && lake env lean --run Oracle.lean) | python3 scripts/compare-restore.py
+(cd verify/lean && lake env lean --run OptionsOracle.lean) | python3 scripts/compare-options.py
