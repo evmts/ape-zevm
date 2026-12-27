@@ -12,7 +12,7 @@ parser.add_argument("--check", action="store_true", help="verify pins without so
 args = parser.parse_args()
 paths = [Path(f"ape_zevm/{name}.py") for name in ("config", "provider")]
 proofs = sorted((root / "proofs").glob("*.smt2"))
-if [p.stem for p in proofs] != ["options", "restore", "rpc"]:
+if [p.stem for p in proofs] != ["options", "pending", "restore", "rpc"]:
     raise SystemExit("unexpected proof inventory")
 pins = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in paths + proofs}
 if pins != json.loads((root / "model_pins.json").read_text()):

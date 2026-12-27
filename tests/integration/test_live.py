@@ -194,3 +194,78 @@ if sys.argv[2] == "True":
     assert parent.returncode == (143 if terminate_parent else 0)
     with pytest.raises(ProcessLookupError):
         os.kill(int(pidfile.read_text()), 0)
+
+
+def test_manual_mining_defers_transfer_until_explicit_block():
+    with connected() as p:
+        sender, recipient = p.web3.eth.accounts[:2]
+        initial = p.get_balance(recipient)
+        height = p.web3.eth.block_number
+        p.auto_mine = False
+        tx = transaction(sender, to=recipient, value="0x5", gas="0x5208")
+        tx_hash = p.make_request("eth_sendTransaction", [tx])
+        assert p.make_request("eth_getTransactionReceipt", [tx_hash]) is None
+        assert p.get_balance(recipient) == initial
+        p.mine()
+        receipt = p.make_request("eth_getTransactionReceipt", [tx_hash])
+        assert int(receipt["blockNumber"], 16) == height + 1
+        assert int(receipt["status"], 16) == 1 and p.get_balance(recipient) == initial + 5
+
+
+def test_nested_reverts_restore_distinct_storage_generations():
+    with connected() as p:
+        addr = p.web3.eth.accounts[0]
+        parent = p.snapshot()
+        p.set_storage(addr, 17, HexBytes("0xff"))
+        child = p.snapshot()
+        p.set_storage(addr, 17, HexBytes("0x1234"))
+        assert int.from_bytes(p.get_storage(addr, 17), "big") == 0x1234
+        p.restore(int(child, 16).to_bytes(32, "big"))
+        assert int.from_bytes(p.get_storage(addr, 17), "big") == 255
+        p.restore(int(parent, 16))
+        assert p.get_storage(addr, 17) == bytes(32)
+
+
+def test_attached_writer_disconnect_leaves_owner_state_and_process_alive():
+    with connected() as owner:
+        addr = owner.web3.eth.accounts[1]
+        other = networks.ethereum.local.get_provider(
+            "zevm", provider_settings={"manage_process": False, "port": urlparse(owner.uri).port}
+        )
+        other.connect()
+        try:
+            other.set_balance(addr, 321)
+            assert owner.get_balance(addr) == 321
+            owner.set_nonce(addr, 7)
+            assert other.get_nonce(addr) == 7
+        finally:
+            other.disconnect()
+        owner.mine()
+        assert owner.get_balance(addr) == 321 and owner.process.poll() is None
+
+
+def test_replaced_runtime_is_visible_to_calls_and_revert():
+    with connected() as p:
+        addr = "0x" + "42" * 20
+
+        def read():
+            return int(p.make_request("eth_call", [{"to": addr, "data": "0x"}, "latest"]), 16)
+
+        p.set_code(addr, "0x602a60005260206000f3")
+        assert read() == 42
+        key = p.snapshot()
+        p.set_code(addr, "0x600760005260206000f3")
+        assert read() == 7
+        p.restore(key)
+        assert read() == 42
+
+
+def test_scheduled_time_is_consumed_once_across_separate_mines():
+    with connected() as p:
+        scheduled = p.pending_timestamp + 3600
+        p.pending_timestamp = scheduled
+        p.mine()
+        assert p.get_block("latest").timestamp == scheduled
+        assert p.pending_timestamp == scheduled + 1
+        p.mine()
+        assert p.get_block("latest").timestamp > scheduled
