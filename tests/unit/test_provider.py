@@ -1,6 +1,7 @@
 import json
 import os
 import signal
+import socket
 import sys
 from pathlib import Path
 
@@ -13,7 +14,7 @@ from pydantic import ValidationError
 from ape_zevm import config_class, providers
 from ape_zevm.config import ZevmConfig
 from ape_zevm.exceptions import ZevmNotFoundError, ZevmProviderError, ZevmSubprocessError
-from ape_zevm.process import NodeProcess, poll, resolve_binary
+from ape_zevm.process import NodeProcess, exclusive_listener, poll, resolve_binary
 from ape_zevm.provider import ZevmForkProvider, ZevmProvider
 
 
@@ -205,6 +206,87 @@ def test_full_client_and_observability_flags(tmp_path, monkeypatch):
     assert "--metrics-port" in cmd and "6060" in cmd
     assert "--debug-shadow-rpc" in cmd
     assert "--debug-shadow-dump" in cmd
+
+
+@pytest.mark.parametrize("joined", [False, True])
+@pytest.mark.parametrize(
+    ("flag", "settings"),
+    [
+        ("--block-gas-limit", {"gas_limit": 8000000}),
+        ("--config", {"evm_version": "prague"}),
+        ("--genesis", {"number_of_accounts": 2}),
+    ],
+)
+def test_extra_args_reject_generated_flags(flag, settings, joined):
+    extra_args = [f"{flag}=value"] if joined else [flag, "value"]
+    with pytest.raises(ValidationError, match=f"Configure {flag}"):
+        ZevmConfig.model_validate({**settings, "extra_args": extra_args})
+
+
+def test_extra_args_keep_custom_config_and_genesis():
+    extra_args = ["--config", "node.json", "--genesis=genesis.json"]
+    assert ZevmConfig(extra_args=extra_args).extra_args == extra_args
+
+
+def test_fixed_port_accepts_time_wait(tmp_path):
+    with socket.socket() as listener:
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        port = listener.getsockname()[1]
+        with socket.create_connection(("127.0.0.1", port), timeout=2) as client:
+            server, _ = listener.accept()
+            server.close()
+            assert client.recv(1) == b""
+    with exclusive_listener("127.0.0.1", port, tmp_path / "startup.lock"):
+        pass
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "0.0.0.0"])
+def test_fixed_port_rejects_live_listener(tmp_path, host):
+    with socket.socket() as listener:
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind((host, 0))
+        listener.listen()
+        port = listener.getsockname()[1]
+        with pytest.raises(ZevmSubprocessError, match="Cannot bind"):
+            with exclusive_listener("127.0.0.1", port, tmp_path / "startup.lock"):
+                pytest.fail("accepted an occupied port")
+
+
+def test_listener_found_after_long_output():
+    script = (
+        "import time; print('x' * 70000); "
+        "print('listener bound address=127.0.0.1:4321 allow_engine_methods=false', flush=True); "
+        "time.sleep(60)"
+    )
+    ports = []
+    node = NodeProcess()
+    try:
+        node.start([sys.executable, "-c", script], lambda port: ports.append(port) is None, 3)
+    finally:
+        node.stop()
+    assert ports == [4321]
+
+
+def test_stalled_readiness_reports_node_output(tmp_path):
+    fake = tmp_path / "zevm"
+    fake.write_text(
+        f"#!{sys.executable}\n"
+        "import socket, time\n"
+        "listener = socket.create_server(('127.0.0.1', 0))\n"
+        "port = listener.getsockname()[1]\n"
+        "print('node diagnostic')\n"
+        "print(f'listener bound address=127.0.0.1:{port} allow_engine_methods=false', flush=True)\n"
+        "time.sleep(60)\n"
+    )
+    fake.chmod(0o755)
+    node = networks.ethereum.local.get_provider(
+        "zevm", provider_settings={"binary_path": str(fake), "request_timeout": 2}
+    )
+    with pytest.raises(ZevmSubprocessError, match="node diagnostic"):
+        node.connect()
+    assert node.process is None
 
 
 def test_storage_engine_requires_datadir():

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import atexit
+import errno
 import fcntl
 import os
 import re
@@ -17,7 +18,7 @@ from pathlib import Path
 from types import FrameType
 from typing import BinaryIO
 
-from .exceptions import ZevmNotFoundError, ZevmSubprocessError
+from .exceptions import ZevmNotFoundError, ZevmProviderError, ZevmSubprocessError
 
 # The trusted listener reports the kernel-assigned address after binding. Waiting
 # for our own child's announcement also prevents attaching to an occupied port.
@@ -55,6 +56,28 @@ def poll(check: Callable[[], bool], timeout: float) -> None:
         delay = min(0.05, delay * 2)
 
 
+def _check_port(host: str, port: int) -> None:
+    address = (host, port)
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    with socket.socket(family, socket.SOCK_STREAM) as probe:
+        try:
+            probe.bind(address)
+            return
+        except OSError as err:
+            if err.errno != errno.EADDRINUSE:
+                raise
+            occupied = err
+    # Connections in TIME_WAIT also fail the strict bind. Connect before retrying with
+    # SO_REUSEADDR, which on macOS can succeed alongside a wildcard listener.
+    with socket.socket(family, socket.SOCK_STREAM) as client:
+        client.settimeout(1)
+        if client.connect_ex(address) != errno.ECONNREFUSED:
+            raise occupied
+    with socket.socket(family, socket.SOCK_STREAM) as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        probe.bind(address)
+
+
 @contextmanager
 def exclusive_listener(host: str, port: int, lock_path: Path) -> Iterator[None]:
     # ZEVM sets SO_REUSEPORT. Serialize managed fixed-port launches across Ape
@@ -65,14 +88,12 @@ def exclusive_listener(host: str, port: int, lock_path: Path) -> Iterator[None]:
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with lock_path.open("a+b") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        family = socket.AF_INET6 if ":" in host else socket.AF_INET
-        with socket.socket(family, socket.SOCK_STREAM) as probe:
-            try:
-                probe.bind((host, port))
-            except OSError as err:
-                raise ZevmSubprocessError(
-                    f"Cannot bind {host}:{port}: {err}. Choose port 0 or attach with manage_process=false."
-                ) from err
+        try:
+            _check_port(host, port)
+        except OSError as err:
+            raise ZevmSubprocessError(
+                f"Cannot bind {host}:{port}: {err}. Choose port 0 or attach with manage_process=false."
+            ) from err
         yield
 
 
@@ -102,14 +123,18 @@ class NodeProcess:
                 signal.signal(signal.SIGTERM, _exit_on_term)
             child, log = self.child, self._log
             port: int | None = None
+            scanned = 0
 
             def check() -> bool:
-                nonlocal port
+                nonlocal port, scanned
                 if (status := child.poll()) is not None:
                     raise ZevmSubprocessError(f"ZEVM exited during startup (status {status})")
                 if port is None:
-                    match = _BOUND.search(os.pread(log.fileno(), 65536, 0))
+                    unread = os.pread(log.fileno(), 65536, scanned)
+                    match = _BOUND.search(unread)
                     if match is None:
+                        # Keep the last partial line, bounding overlap for noisy children.
+                        scanned += max(unread.rfind(b"\n") + 1, len(unread) - 4096)
                         return False
                     port = (
                         int(match["text"]) if match["text"] else socket.ntohs(int(match["native"]))
@@ -117,7 +142,7 @@ class NodeProcess:
                 return ready(port)
 
             poll(check, timeout)
-        except (OSError, ZevmSubprocessError) as err:
+        except (OSError, ZevmProviderError) as err:
             fd = self._log.fileno()
             output = os.pread(fd, 4096, max(0, os.fstat(fd).st_size - 4096))
             self.stop()

@@ -56,6 +56,21 @@ def test_restore(keys, cut, success):
         assert state._transaction_trace_cache == {"cached": True}
 
 
+def test_restore_bytes():
+    requests = []
+    state = SimpleNamespace(
+        _snapshot_times={1: ((5, 60), 7), 2: (None, 8)},
+        _next_time=None,
+        _offset=0,
+        _transaction_trace_cache={"cached": True},
+        make_request=lambda method, params: requests.append((method, params)) is None,
+    )
+    ZevmProvider.restore(state, b"\x01")
+    assert requests == [("evm_revert", ["0x1"])]
+    assert (state._next_time, state._offset) == ((5, 60), 7)
+    assert not state._snapshot_times and not state._transaction_trace_cache
+
+
 @settings(deadline=None, derandomize=True)
 @given(st.lists(st.integers(0, 65535), min_size=2, max_size=32, unique=True))
 @example([40, 20, 1, 30, 0, 80])

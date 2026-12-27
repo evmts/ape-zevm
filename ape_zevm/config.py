@@ -52,6 +52,7 @@ class ZevmConfig(PluginConfig):
             "--host",
             "--port",
             "--mode",
+            "--block-gas-limit",
             "--fork-url",
             "--fork-block-number",
             "--datadir",
@@ -63,9 +64,22 @@ class ZevmConfig(PluginConfig):
             "--debug-shadow-rpc",
             "--debug-shadow-dump",
         }
+        # Custom node config and genesis files stay available until a setting
+        # generates the same flag.
+        if self.evm_version is not None:
+            reserved.add("--config")
+        if self.has_custom_wallet():
+            reserved.add("--genesis")
         if conflict := next((v for v in self.extra_args if v.split("=")[0] in reserved), None):
             raise ValueError(f"Configure {conflict} through the provider settings")
         return self
+
+    def has_custom_wallet(self) -> bool:
+        return (
+            self.mnemonic != DEFAULT_TEST_MNEMONIC
+            or self.hd_path.rstrip("/") != DEFAULT_TEST_HD_PATH
+            or self.number_of_accounts != 10
+        )
 
     def hardfork_schedule(self) -> dict[str, int]:
         if self.evm_version is None:

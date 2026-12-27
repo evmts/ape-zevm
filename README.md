@@ -97,7 +97,9 @@ All keys under `zevm` are validated strictly (`extra="forbid"`):
 | `debug_shadow_dump` | unset | `--debug-shadow-dump` | Output path forwarded for shadow-diff mismatch dumps (requires a `zevm` build supporting `--debug-shadow-dump`). |
 | `extra_args` | `[]` | *(appended)* | Additional ZEVM CLI arguments, one token per entry. |
 
-`extra_args` rejects flags managed by dedicated config keys (`--host`, `--port`, `--mode`, `--fork-url`, `--fork-block-number`, `--datadir`, `--storage-engine`, `--cache-mb`, `--history-retention`, `--era1-dir`, `--metrics-port`, `--debug-shadow-rpc`, `--debug-shadow-dump`) with a `ValidationError`.
+`extra_args` rejects flags managed by dedicated config keys (`--host`, `--port`, `--mode`, `--block-gas-limit`, `--fork-url`, `--fork-block-number`, `--datadir`, `--storage-engine`, `--cache-mb`, `--history-retention`, `--era1-dir`, `--metrics-port`, `--debug-shadow-rpc`, `--debug-shadow-dump`) with a `ValidationError`.
+
+It also rejects `--config` when `evm_version` is set, and `--genesis` when `mnemonic`, `hd_path`, or `number_of_accounts` differs from the defaults, because `ape-zevm` generates those files itself. Otherwise you can pass your own files with these flags.
 
 ZEVM exposes ten fixed node-managed signers through `eth_accounts`. When `mnemonic`, `hd_path`, or `number_of_accounts` differs from the defaults, `ape-zevm` derives the accounts in Python and funds them with `10,000 ETH` each via a temporary `--genesis` file. When changing `number_of_accounts`, also set Ape's `test.number_of_accounts` to match so `accounts.test_accounts` iterates over the full set.
 
@@ -197,7 +199,7 @@ Run `pytest tests/unit` for the Python-only suite (no `zevm` or `anvil` binary r
 
 | Cloudflare check | Evidence |
 | --- | --- |
-| Unit tests | 41 passed, including 1,000 RPC examples, 1,000 restore examples and 8 option combinations |
+| Unit tests | 102 passed, including 48 option combinations, binary snapshot IDs and managed startup failures |
 | Lean | Options and Restore prove the storage requirement, override exclusion and snapshot membership under single and nested restores |
 | Z3 | 3 models returned sat for witnesses and unsat for counterexamples |
 | [Safety audit](SAFETY.md) | 5 Python modules matched their review hashes |

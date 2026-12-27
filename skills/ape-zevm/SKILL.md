@@ -133,7 +133,7 @@ zevm:
 | `debug_shadow_dump` | unset | File for shadow-diff mismatch dumps. |
 | `extra_args` | `[]` | Extra `zevm` arguments, one token per entry. |
 
-`extra_args` rejects any flag that a key above already sets, such as `--port` or `--datadir`.
+`extra_args` rejects any flag that a key above already sets, such as `--port` or `--datadir`. It rejects `--config` only when `evm_version` is set, and `--genesis` only when `mnemonic`, `hd_path` or `number_of_accounts` differs from its default.
 
 If you change `number_of_accounts`, set Ape's `test.number_of_accounts` to the same number, or `accounts.test_accounts` iterates over the wrong count.
 

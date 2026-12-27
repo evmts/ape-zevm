@@ -6,7 +6,7 @@ python3 "$runner"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cp -R verify ape_zevm "$tmp/"
-sed -i 's/"provider.py": "/&0/' "$tmp/verify/smt/model_pins.json"
+sed 's/"provider.py": "/&0/' verify/smt/model_pins.json > "$tmp/verify/smt/model_pins.json"
 if (cd "$tmp" && python3 "$runner" --check); then
   echo "mutated pin accepted" >&2
   exit 1

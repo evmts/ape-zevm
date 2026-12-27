@@ -15,7 +15,7 @@ from ape.api.providers import BlockAPI, SubprocessProvider, TestProviderAPI, Ups
 from ape.exceptions import ContractLogicError, VirtualMachineError
 from ape.types.address import AddressType
 from ape.types.vm import BlockID, ContractCode, SnapshotID
-from ape.utils.testing import DEFAULT_TEST_HD_PATH, DEFAULT_TEST_MNEMONIC, generate_dev_accounts
+from ape.utils.testing import generate_dev_accounts
 from ape_ethereum.provider import Web3Provider
 from eth_abi.abi import decode
 from eth_abi.exceptions import DecodingError
@@ -131,11 +131,7 @@ class ZevmProvider(SubprocessProvider, Web3Provider, TestProviderAPI, UpstreamPr
                     self._config_file("node.json", {"mode": {"trusted": {"hardfork": schedule}}}),
                 ]
             )
-        if (
-            cfg.mnemonic != DEFAULT_TEST_MNEMONIC
-            or cfg.hd_path.rstrip("/") != DEFAULT_TEST_HD_PATH
-            or cfg.number_of_accounts != 10
-        ):
+        if cfg.has_custom_wallet():
             accounts = self._derive_accounts(0, cfg.number_of_accounts)
             alloc = {address: {"balance": hex(10_000 * 10**18)} for address, _ in accounts}
             args.extend(["--genesis", self._config_file("genesis.json", {"alloc": alloc})])
@@ -334,6 +330,8 @@ class ZevmProvider(SubprocessProvider, Web3Provider, TestProviderAPI, UpstreamPr
         return result
 
     def restore(self, snapshot_id: SnapshotID) -> None:
+        if isinstance(snapshot_id, bytes):
+            snapshot_id = int.from_bytes(snapshot_id, "big")
         key = quantity(snapshot_id) if isinstance(snapshot_id, int) else snapshot_id
         if self.make_request("evm_revert", [key]) is not True:
             raise ZevmProviderError(f"Unknown or invalidated ZEVM snapshot {key!r}")
