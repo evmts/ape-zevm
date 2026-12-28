@@ -61,6 +61,8 @@ Read-only calls and transactions that revert raise Ape's `ContractLogicError` wi
 
 ZEVM serves its latest block for the RPC tag `pending`. For Ape's `pending_timestamp`, `ape-zevm` tracks its own one-shot timestamp and time-offset changes across mining and snapshot restoration. Use the same provider instance for time controls; changes made by a separate RPC client or clock drift on a remote host can affect this estimate.
 
+Pass `restore()` the ID from `snapshot()`, an unsigned integer or big-endian bytes. The value must fit 256 bits. Text IDs require a `0x` prefix and hexadecimal digits, including padded forms such as `0x00AF`. Invalid IDs fail before the provider sends a revert. A successful restore forgets the chosen snapshot and newer ones. If `increase_time()` receives a malformed offset, it raises `ZevmProviderError` and keeps the previous local estimate.
+
 ## Configuration
 
 A minimal `ape-config.yaml`:
@@ -79,7 +81,7 @@ All keys under `zevm` are validated strictly (`extra="forbid"`):
 | `port` | `0` | `--port` | Kernel-assigned port (`0`–`65535`). Must be non-zero when `manage_process` is `false`. |
 | `binary_path` | unset | — | Executable path; takes precedence over `ZEVM_BIN`, then `zevm` on `PATH`. |
 | `manage_process` | `true` | — | Set to `false` with an explicit `port` to attach to an already-running ZEVM listener. |
-| `request_timeout` | `10.0` | — | Positive timeout in seconds for readiness polling and HTTP RPC requests. |
+| `request_timeout` | `10.0` | — | Seconds for managed readiness and for each HTTP RPC request. Listener discovery, backoff and probes share one readiness deadline. Attaching probes once. |
 | `evm_version` | node default | `--config` | Pin `paris`, `shanghai`, `cancun`, `prague`, or `osaka` via a temporary node config. |
 | `gas_limit` | node default | `--block-gas-limit` | Positive block gas limit (`1` to `2^64 - 1`). |
 | `mnemonic` | `test` × 11 + `junk` | `--genesis` | Development mnemonic for Ape signing accounts. |

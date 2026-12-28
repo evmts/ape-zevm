@@ -79,6 +79,15 @@ def test_increase_adopts_cumulative_server_offset():
     state.make_request.assert_called_once_with("evm_increaseTime", ["0x7"])
 
 
+@pytest.mark.parametrize("reply", [None, True, 10, "", "10", "0x", "0x-1", "0x2\n", hex(2**64)])
+def test_malformed_time_response_keeps_previous_offset(reply):
+    state = State()
+    state.make_request.return_value = reply
+    with pytest.raises(ZevmProviderError, match="evm_increaseTime"):
+        ZevmProvider.increase_time(state, 7)
+    state.assert_unchanged()
+
+
 def test_failed_time_request_keeps_local_offset():
     state = State()
     state.make_request.side_effect = ZevmProviderError("offline")
@@ -119,13 +128,34 @@ def test_snapshot_preserves_wire_spelling_and_indexes_numeric_id():
     assert state._snapshot_times == {1: (None, 1), 175: ((4, 800), 12)}
 
 
-@pytest.mark.parametrize("reply", [1, "0x", "0x12\n", "123", "-0x1", None])
+@pytest.mark.parametrize("reply", [1, "0x", "0x12\n", "123", "-0x1", None, hex(2**256)])
 def test_bad_snapshot_never_writes_history(reply):
     state = State()
     state.make_request.return_value = reply
     with pytest.raises(ZevmProviderError, match="Invalid snapshot"):
         ZevmProvider.snapshot(state)
     state.assert_unchanged()
+
+
+@pytest.mark.parametrize(
+    "key", [True, False, None, "0x", "0X01", "0xFF\n", "123", "-0x1", hex(2**256), 2**256]
+)
+def test_invalid_restore_id_never_dispatches_or_changes_caches(key):
+    state = State()
+    with pytest.raises(ZevmProviderError):
+        ZevmProvider.restore(state, key)
+    state.make_request.assert_not_called()
+    state.assert_unchanged()
+
+
+def test_padded_restore_preserves_wire_spelling_but_prunes_numerically():
+    state = State()
+    state._snapshot_times.update({175: ((2, 50), 9), 176: (None, 3)})
+    ZevmProvider.restore(state, "0x00AF")
+    state.make_request.assert_called_once_with("evm_revert", ["0x00AF"])
+    assert state._snapshot_times == {1: (None, 1)}
+    assert (state._next_time, state._offset) == ((2, 50), 9)
+    assert not state._transaction_trace_cache
 
 
 def test_oversize_binary_restore_fails_before_dispatch():

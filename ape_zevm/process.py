@@ -45,13 +45,29 @@ def _exit_on_term(signum: int, frame: FrameType | None) -> None:
     raise SystemExit(128 + signum)
 
 
-def poll(check: Callable[[], bool], timeout: float) -> None:
-    deadline = time.monotonic() + timeout
-    delay = 0.002
-    while not check():
-        remaining = deadline - time.monotonic()
+class ReadinessDeadline:
+    """Share a single budget across listener discovery, backoff and HTTP probes."""
+
+    def __init__(self, timeout: float) -> None:
+        self.timeout = timeout
+        self._expires = time.monotonic() + timeout
+
+    def remaining(self) -> float:
+        remaining = self._expires - time.monotonic()
         if remaining <= 0:
-            raise ZevmSubprocessError(f"ZEVM did not become ready within {timeout:g}s")
+            raise ZevmSubprocessError(f"ZEVM did not become ready within {self.timeout:g}s")
+        return remaining
+
+
+def poll(check: Callable[[], bool], timeout: float | ReadinessDeadline) -> None:
+    deadline = timeout if isinstance(timeout, ReadinessDeadline) else ReadinessDeadline(timeout)
+    delay = 0.002
+    while True:
+        deadline.remaining()
+        ready = check()
+        remaining = deadline.remaining()
+        if ready:
+            return
         time.sleep(min(delay, remaining))
         delay = min(0.05, delay * 2)
 
@@ -102,7 +118,9 @@ class NodeProcess:
         self.child: subprocess.Popen[bytes] | None = None
         self._log: BinaryIO | None = None
 
-    def start(self, command: list[str], ready: Callable[[int], bool], timeout: float) -> None:
+    def start(
+        self, command: list[str], ready: Callable[[int], bool], timeout: float | ReadinessDeadline
+    ) -> None:
         if self.child is not None:
             raise ZevmSubprocessError("Disconnect the existing ZEVM child before starting another")
         self._log = tempfile.TemporaryFile()
@@ -143,10 +161,19 @@ class NodeProcess:
 
             poll(check, timeout)
         except (OSError, ZevmProviderError) as err:
-            fd = self._log.fileno()
-            output = os.pread(fd, 4096, max(0, os.fstat(fd).st_size - 4096))
-            self.stop()
-            raise ZevmSubprocessError(f"{err}\n{output.decode(errors='replace').strip()}") from err
+            message = str(err)
+            try:
+                fd = self._log.fileno()
+                output = os.pread(fd, 4096, max(0, os.fstat(fd).st_size - 4096))
+                message += f"\n{output.decode(errors='replace').strip()}"
+            except (OSError, ValueError):
+                pass  # The same log may already have failed during listener discovery.
+            finally:
+                try:
+                    self.stop()
+                except ZevmSubprocessError as cleanup:
+                    message += f"\n{cleanup}"
+            raise ZevmSubprocessError(message) from err
         except BaseException:
             self.stop()
             raise

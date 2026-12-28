@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import time
 from collections.abc import Iterable, Mapping
+from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, cast
@@ -29,13 +31,22 @@ from web3.types import RPCEndpoint
 
 from .config import ZevmConfig
 from .exceptions import ZevmProviderError, ZevmSubprocessError
-from .process import NodeProcess, exclusive_listener, resolve_binary
+from .process import NodeProcess, ReadinessDeadline, exclusive_listener, resolve_binary
 
 
 def quantity(value: int, bits: int = 256) -> str:
-    if not isinstance(value, int) or not 0 <= value < 1 << bits:
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value < 1 << bits:
         raise ZevmProviderError(f"Expected an unsigned {bits}-bit integer, got {value!r}")
     return hex(value)
+
+
+def _parse_hex(value: object, field: str, bits: int) -> int:
+    if not isinstance(value, str) or not re.fullmatch(r"0x[0-9a-fA-F]+", value):
+        raise ZevmProviderError(f"Invalid {field}: {value!r}")
+    number = int(value, 16)
+    if number >= 1 << bits:
+        raise ZevmProviderError(f"Invalid {field}: expected an unsigned {bits}-bit integer")
+    return number
 
 
 def endpoint(host: str, port: int) -> str:
@@ -187,10 +198,8 @@ class ZevmProvider(SubprocessProvider, Web3Provider, TestProviderAPI, UpstreamPr
         if self._session is not None:
             raise ZevmProviderError("Already connected. Disconnect before connecting again.")
         cfg = self._active_settings = self.settings
-        deadline = timeout if timeout is not None else cfg.request_timeout
-        session = self._session = requests.Session()
-        if cfg.host in ("127.0.0.1", "localhost", "::1"):
-            session.trust_env = False
+        duration = timeout if timeout is not None else cfg.request_timeout
+        deadline: ReadinessDeadline | None = None
 
         def ready(port: int) -> bool:
             uri = endpoint(cfg.host, port)
@@ -198,7 +207,9 @@ class ZevmProvider(SubprocessProvider, Web3Provider, TestProviderAPI, UpstreamPr
                 response = session.post(
                     uri,
                     json={"jsonrpc": "2.0", "id": 1, "method": "web3_clientVersion", "params": []},
-                    timeout=min(deadline, cfg.request_timeout),
+                    timeout=min(
+                        deadline.remaining() if deadline else duration, cfg.request_timeout
+                    ),
                 )
                 response.raise_for_status()
                 payload = response.json()
@@ -208,6 +219,12 @@ class ZevmProvider(SubprocessProvider, Web3Provider, TestProviderAPI, UpstreamPr
                 raise ZevmProviderError(f"Cannot reach ZEVM at {uri}: {err}") from err
             except (requests.RequestException, ValueError) as err:
                 raise ZevmProviderError(f"Invalid ZEVM readiness response at {uri}: {err}") from err
+            if deadline is not None:
+                deadline.remaining()
+            if isinstance(payload, dict) and "error" in payload:
+                raise ZevmProviderError(
+                    f"Invalid ZEVM readiness response at {uri}: {payload['error']}"
+                )
             version = payload.get("result") if isinstance(payload, dict) else None
             if not isinstance(version, str) or not version.lower().startswith("zevm/"):
                 raise ZevmProviderError(f"Expected a ZEVM client at {uri}, received {version!r}")
@@ -224,42 +241,51 @@ class ZevmProvider(SubprocessProvider, Web3Provider, TestProviderAPI, UpstreamPr
             return True
 
         try:
+            session = self._session = requests.Session()
+            if cfg.host in ("127.0.0.1", "localhost", "::1"):
+                session.trust_env = False
             if cfg.manage_process and self.allow_start:
                 with exclusive_listener(
                     cfg.host, cfg.port, self.base_logs_path.parent / "startup.lock"
                 ):
-                    self._node.start(self.build_command(), ready, deadline)
+                    command = self.build_command()
+                    deadline = ReadinessDeadline(duration)
+                    self._node.start(command, ready, deadline)
                 self.process = self._node.child
             else:
                 if not cfg.port:
                     raise ZevmProviderError("An explicit port is required to attach to ZEVM")
                 ready(cfg.port)
-        except OSError as err:
-            self.disconnect()
-            raise ZevmSubprocessError(f"Could not prepare ZEVM: {err}") from err
-        except BaseException:
-            self.disconnect()
+        except BaseException as err:
+            try:
+                self.disconnect()
+            except Exception:
+                logging.getLogger(__name__).exception("Failed to clean up after ZEVM startup")
+            if isinstance(err, OSError):
+                raise ZevmSubprocessError(f"Could not prepare ZEVM: {err}") from err
             raise
 
     def stop(self) -> None:
         self.disconnect()
 
     def disconnect(self) -> None:
-        if self._session:
-            self._session.close()
-            self._session = None
-        self._node.stop()
-        self.process = None
-        self._web3 = None
-        self._active_settings = None
-        self._port = self._client_version = None
-        self._next_time, self._offset = None, 0
-        self._snapshot_times.clear()
-        self._transaction_trace_cache.clear()
-        self.__dict__.pop("chain_id", None)
-        if self._directory:
-            self._directory.cleanup()
-            self._directory = None
+        with ExitStack() as cleanup:
+            if self._directory is not None:
+                cleanup.callback(self._directory.cleanup)
+                self._directory = None
+            # NodeProcess retains a live child if stopping fails, so disconnect can retry.
+            cleanup.callback(self._node.stop)
+            if self._session is not None:
+                cleanup.callback(self._session.close)
+                self._session = None
+            self.process = None
+            self._web3 = None
+            self._active_settings = None
+            self._port = self._client_version = None
+            self._next_time, self._offset = None, 0
+            self._snapshot_times.clear()
+            self._transaction_trace_cache.clear()
+            self.__dict__.pop("chain_id", None)
 
     def _make_request(self, rpc: str, parameters: Iterable[Any] | None = None) -> Any:
         try:
@@ -279,8 +305,9 @@ class ZevmProvider(SubprocessProvider, Web3Provider, TestProviderAPI, UpstreamPr
         return reply["result"]
 
     def get_virtual_machine_error(self, exception: Exception, **kwargs: Any) -> VirtualMachineError:
-        error = getattr(exception, "rpc_response", None)
-        error = error.get("error", {}) if isinstance(error, dict) else {}
+        response = getattr(exception, "rpc_response", None)
+        nested = response.get("error") if isinstance(response, dict) else None
+        error = nested if isinstance(nested, dict) else {}
         if exception.args and isinstance(exception.args[0], dict):
             error = exception.args[0]
         data = error.get("data") or getattr(exception, "data", None)
@@ -324,18 +351,20 @@ class ZevmProvider(SubprocessProvider, Web3Provider, TestProviderAPI, UpstreamPr
 
     def snapshot(self) -> str:
         result = self.make_request("evm_snapshot")
-        if not isinstance(result, str) or not re.fullmatch(r"0x[0-9a-fA-F]+", result):
-            raise ZevmProviderError(f"Invalid snapshot ID: {result!r}")
-        self._snapshot_times[int(result, 16)] = self._next_time, self._offset
-        return result
+        index = _parse_hex(result, "snapshot ID", 256)
+        self._snapshot_times[index] = self._next_time, self._offset
+        return cast(str, result)
 
     def restore(self, snapshot_id: SnapshotID) -> None:
         if isinstance(snapshot_id, bytes):
             snapshot_id = int.from_bytes(snapshot_id, "big")
-        key = quantity(snapshot_id) if isinstance(snapshot_id, int) else snapshot_id
+        if isinstance(snapshot_id, int):
+            key, index = quantity(snapshot_id), snapshot_id
+        else:
+            key = snapshot_id
+            index = _parse_hex(key, "snapshot ID", 256)
         if self.make_request("evm_revert", [key]) is not True:
             raise ZevmProviderError(f"Unknown or invalidated ZEVM snapshot {key!r}")
-        index = int(key, 16)
         self._next_time, self._offset = self._snapshot_times.get(index, (None, 0))
         self._snapshot_times = {k: v for k, v in self._snapshot_times.items() if k < index}
         self._transaction_trace_cache.clear()
@@ -352,7 +381,8 @@ class ZevmProvider(SubprocessProvider, Web3Provider, TestProviderAPI, UpstreamPr
         self._next_time = head, new_timestamp
 
     def increase_time(self, seconds: int) -> int:
-        self._offset = int(self.make_request("evm_increaseTime", [quantity(seconds, 64)]), 16)
+        result = self.make_request("evm_increaseTime", [quantity(seconds, 64)])
+        self._offset = _parse_hex(result, "evm_increaseTime response", 64)
         return self._offset
 
     def get_block(self, block_id: BlockID) -> BlockAPI:

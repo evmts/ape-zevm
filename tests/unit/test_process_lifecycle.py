@@ -139,6 +139,26 @@ def test_readiness_failure_reports_tail_even_with_invalid_utf8(child, monkeypatc
     assert node.child is None and node._log is None
 
 
+@pytest.mark.parametrize("operation", ["pread", "fstat"])
+def test_failed_tail_read_never_prevents_reaping(child, monkeypatch, operation):
+    node = NodeProcess()
+    failure = ZevmProviderError("readiness failed")
+    announce(monkeypatch, b"listener bound address=localhost:23 allow_engine_methods=false")
+
+    def fail_ready(port):
+        monkeypatch.setattr(process.os, operation, Mock(side_effect=OSError("tail unavailable")))
+        raise failure
+
+    with pytest.raises(ZevmSubprocessError, match="readiness failed") as caught:
+        node.start(["zevm"], fail_ready, 1)
+    assert caught.value.__cause__ is failure
+    child.terminate.assert_called_once()
+    child.wait.assert_called_once_with(timeout=0.35)
+    assert process.subprocess.Popen.call_args.kwargs["stdout"].closed
+    process.atexit.unregister.assert_called_once_with(node.stop)
+    assert node.child is None and node._log is None and node not in process._active
+
+
 def test_interrupted_start_unregisters_cleanup_and_propagates_interrupt(child, monkeypatch):
     announce(monkeypatch, b"listener bound address=localhost:23 allow_engine_methods=false")
     node = NodeProcess()

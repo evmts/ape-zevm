@@ -65,6 +65,17 @@ def test_unrecognized_client_leaves_attachment_retryable(attachment, reply):
     assert provider._client_version == "zevm/2"
 
 
+@pytest.mark.parametrize("error", [None, {"code": 1, "message": "failed"}])
+def test_attach_rejects_conflicting_error_and_result(attachment, error):
+    provider, session = attachment
+    session.post.return_value.json.return_value = {"result": "zevm/test", "error": error}
+    with pytest.raises(ZevmProviderError, match="Invalid ZEVM readiness"):
+        provider.connect()
+    session.post.assert_called_once()
+    session.close.assert_called_once()
+    assert provider._session is None and provider._web3 is None
+
+
 def test_attach_refusal_is_immediate_and_keeps_original_error(attachment):
     provider, session = attachment
     failure = requests.ConnectionError("refused")

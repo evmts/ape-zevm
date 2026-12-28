@@ -147,6 +147,17 @@ def test_invalid_hex_in_revert_payload_stays_a_contract_logic_error(node):
     assert decoded.base_err is error
 
 
+@pytest.mark.parametrize("payload", [None, "unavailable", 1, []])
+def test_malformed_nested_error_delegates_to_ape(node, monkeypatch, payload):
+    provider, _ = node
+    fallback = Mock()
+    monkeypatch.setattr(Web3Provider, "get_virtual_machine_error", fallback)
+    error = RuntimeError("outer error")
+    error.rpc_response = {"error": payload}
+    assert provider.get_virtual_machine_error(error) is fallback.return_value
+    fallback.assert_called_once_with(error)
+
+
 def test_non_revert_vm_errors_are_delegated_to_ape_with_context(node, monkeypatch):
     provider, _ = node
     fallback = Mock()

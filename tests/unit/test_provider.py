@@ -123,6 +123,33 @@ def test_poll_backoff_and_deadline(monkeypatch):
     assert len(sleeps) == 7
 
 
+def test_poll_never_starts_a_probe_at_the_deadline(monkeypatch):
+    now = [0.0]
+    attempts = []
+
+    def sleep(delay):
+        now[0] += delay
+
+    monkeypatch.setattr("ape_zevm.process.time.monotonic", lambda: now[0])
+    monkeypatch.setattr("ape_zevm.process.time.sleep", sleep)
+    with pytest.raises(ZevmSubprocessError, match="ready within"):
+        poll(lambda: attempts.append(now[0]) or False, 0.001)
+    assert attempts == [0.0]
+    assert now[0] == 0.001
+
+
+def test_poll_rejects_a_success_that_arrives_too_late(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr("ape_zevm.process.time.monotonic", lambda: now[0])
+
+    def late_success():
+        now[0] = 2.1
+        return True
+
+    with pytest.raises(ZevmSubprocessError, match="ready within 2s"):
+        poll(late_success, 2)
+
+
 def test_failed_start_captures_both_streams():
     node = NodeProcess()
     with pytest.raises(ZevmSubprocessError) as exc:

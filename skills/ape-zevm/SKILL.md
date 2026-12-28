@@ -115,7 +115,7 @@ zevm:
 | `port` | `0` | `0` lets the kernel pick a free port. Set a port when `manage_process` is `false`. |
 | `binary_path` | unset | Path to the `zevm` executable. |
 | `manage_process` | `true` | `false` attaches to a ZEVM node that is already listening on `host:port`. |
-| `request_timeout` | `10.0` | Seconds allowed for startup and for each RPC request. |
+| `request_timeout` | `10.0` | Seconds per RPC request. Managed startup shares one deadline across listener discovery, backoff and readiness probes. Attaching probes once. |
 | `evm_version` | node default | `paris`, `shanghai`, `cancun`, `prague` or `osaka`. |
 | `gas_limit` | node default | Block gas limit. |
 | `mnemonic` | Ape's test mnemonic | Mnemonic for the test accounts. Use a throwaway one. |
@@ -187,9 +187,9 @@ Methods on `node` beyond Ape's standard provider interface:
 | `relock_account(address)` | Stop impersonating that address. |
 | `mine(num_blocks=1, interval=None)` | Mine blocks. |
 | `set_timestamp(new_timestamp)` | Set the next block's timestamp. |
-| `increase_time(seconds)` | Move the clock forward. |
-| `snapshot()` | Return a snapshot ID. |
-| `restore(snapshot_id)` | Roll back to a snapshot. Later snapshots become invalid. |
+| `increase_time(seconds)` | Move the clock forward. A malformed reply raises `ZevmProviderError` and leaves the local offset unchanged. |
+| `snapshot()` | Return a `0x`-prefixed hexadecimal ID. |
+| `restore(snapshot_id)` | Pass a snapshot ID, unsigned integer or big-endian bytes fitting 256 bits. A successful restore invalidates this snapshot and later ones. |
 | `reset_fork(block_number=None)` | Fork providers only. Drop local edits, or move the pin. Invalidates every snapshot. |
 
 `node.auto_mine` reads and sets automatic mining.
