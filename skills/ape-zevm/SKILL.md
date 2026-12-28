@@ -23,7 +23,7 @@ The plugin looks for the executable in this order: `zevm.binary_path` in `ape-co
 
 ## Check the setup without starting a node
 
-These three checks start no process and open no socket. Run them before `ape test`.
+These checks do not start a ZEVM node. Run them before `ape test`. In a development checkout, `pytest tests/unit/test_skill.py` compares the output of both offline Python examples below with the expected text. It substitutes a temporary executable for `ZEVM_BIN` and normalizes the temporary paths.
 
 Ape sees the plugin and its networks:
 

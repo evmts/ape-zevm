@@ -1,0 +1,10 @@
+{
+  "README.md": [
+    "tests/unit/test_skill.py",
+    "tests/unit/test_command_planning.py",
+    "tests/unit/test_provider.py"
+  ],
+  "skills/ape-zevm/SKILL.md": [
+    "tests/unit/test_skill.py"
+  ]
+}

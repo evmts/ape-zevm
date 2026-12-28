@@ -160,7 +160,9 @@ npx skills add evmts/ape-zevm
 
 There is no MCP server here. The plugin runs inside the Ape process, so an agent drives it with `ape` commands and Python. To inspect a running node from an agent, use `zevm mcp` from [`evmts/zevm`](https://github.com/evmts/zevm).
 
-`tests/unit/test_skill.py` runs the skill's offline examples and holds its settings table, this README's settings table and every YAML example to `ZevmConfig`.
+Run `pytest tests/unit` with the development dependencies installed. The [example tests](tests/unit/test_skill.py) execute the two offline skill examples with a stand-in for the ZEVM executable, compare their printed output and validate the configuration tables and YAML examples on both pages. They do not start a node.
+
+The [command tests](tests/unit/test_command_planning.py) check fork selection before startup. Even a pin at block zero requires a fork URL. With a URL and no pin, the command preserves the query string and omits the block flag.
 
 ## Benchmark
 
@@ -213,3 +215,5 @@ builds Lean and compares pruning against the Python provider for 257 dense and n
 cover abstract decisions. Hashes flag changes for review and do not establish
 equivalence. Run `pytest --hypothesis-show-statistics` for live parity and
 property tests with both native clients installed.
+
+Update the affected pages in the same change as a [linked test](.smithers/doc-tests.json). [Smithers dependency checks](https://github.com/smithersai/action/blob/201f5da6e2334d60b13ad220f33c391a5403cbab/docs/impact.md)
