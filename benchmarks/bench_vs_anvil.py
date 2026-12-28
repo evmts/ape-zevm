@@ -135,7 +135,7 @@ def measure(start: Callable) -> list[float]:
         before = time.perf_counter_ns()
         result = deploy_call(web3, sender)
         deploy = time.perf_counter_ns() - before
-        if int(result, 16) != 42:
+        if not isinstance(result, str) or not re.fullmatch(r"0x0{62}2[aA]", result):
             raise RuntimeError(f"Unexpected return value: {result}")
     return [ns / 1e6 for ns in (boot, snapshots, transfers, deploy)]
 
