@@ -100,12 +100,38 @@ def test_reset_keeps_follow_policy_and_entire_block_number(block, follow):
     )
 
 
-@given(st.lists(st.sampled_from(["paris", "shanghai", "cancun", "prague", "osaka"])))
-def test_hardfork_selection_does_not_leak_between_configurations(versions):
-    order = ["paris", "shanghai", "cancun", "prague", "osaka"]
-    for version in versions:
-        schedule = ZevmConfig.model_validate({"evm_version": version}).hardfork_schedule()
-        active = {key for key, value in schedule.items() if value == 0}
-        assert active == {f"{name}Timestamp" for name in order[1 : order.index(version) + 1]}
-        assert len(schedule) == 4 and set(schedule.values()) <= {0, 2**63 - 1}
+FORKS = ("paris", "shanghai", "cancun", "prague", "osaka")
+
+
+def expected_schedule(version):
+    return {
+        f"{name}Timestamp": 0 if index <= FORKS.index(version) else 2**63 - 1
+        for index, name in enumerate(FORKS[1:], start=1)
+    }
+
+
+@pytest.mark.parametrize("first", FORKS)
+@pytest.mark.parametrize("second", FORKS)
+def test_hardfork_selection_does_not_leak_between_configurations(first, second):
+    original = ZevmConfig.model_validate({"evm_version": first})
+    assert original.hardfork_schedule() == expected_schedule(first)
+    following = ZevmConfig.model_validate({"evm_version": second})
+    assert following.hardfork_schedule() == expected_schedule(second)
+    assert original.hardfork_schedule() == expected_schedule(first)
     assert ZevmConfig().hardfork_schedule() == {}
+
+
+@pytest.fixture(scope="module")
+def fork_configs():
+    # Settings validation reads the environment. Exercise it above for every transition
+    # and reuse real instances here to check arbitrary sequences of schedule reads.
+    return {version: ZevmConfig.model_validate({"evm_version": version}) for version in FORKS}
+
+
+@given(st.lists(st.sampled_from(FORKS)))
+def test_hardfork_schedules_are_independent_across_reads(fork_configs, versions):
+    for version in versions:
+        schedule = fork_configs[version].hardfork_schedule()
+        assert schedule == expected_schedule(version)
+        schedule.clear()
+        assert fork_configs[version].hardfork_schedule() == expected_schedule(version)

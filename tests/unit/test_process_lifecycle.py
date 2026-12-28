@@ -30,60 +30,79 @@ def announce(monkeypatch, *chunks):
     return reader
 
 
-def test_native_listener_decodes_network_byte_order(child, monkeypatch):
-    message = (
-        f"listener bound address=.{{ .port = {socket.htons(3210)} }} allow_engine_methods=false"
-    )
-    announce(monkeypatch, message.encode())
-    ready = Mock(return_value=True)
-    node = NodeProcess()
+@pytest.fixture
+def node(child):
+    instance = NodeProcess()
     try:
-        node.start(["zevm"], ready, 1)
-        ready.assert_called_once_with(3210)
+        yield instance
     finally:
-        node.stop()
+        instance.stop()
 
 
-def test_engine_listener_is_ignored_until_trusted_announcement(child, monkeypatch):
-    announce(
-        monkeypatch,
-        b"listener bound address=localhost:1 allow_engine_methods=true\n"
-        b"listener bound address=localhost:2 allow_engine_methods=false\n",
-    )
+@pytest.mark.parametrize(
+    ("message", "port"),
+    [
+        pytest.param(
+            f"listener bound address=.{{ .port = {socket.htons(3210)} }} allow_engine_methods=false".encode(),
+            3210,
+            id="native-network-byte-order",
+        ),
+        pytest.param(
+            b"listener bound address=localhost:1 allow_engine_methods=true\n"
+            b"listener bound address=localhost:2 allow_engine_methods=false\n",
+            2,
+            id="ignore-engine-listener",
+        ),
+        pytest.param(
+            b"listener bound address=[::1]:65535 allow_engine_methods=false",
+            65535,
+            id="ipv6-high-port",
+        ),
+    ],
+)
+def test_ready_uses_the_announced_listener(node, monkeypatch, message, port):
+    announce(monkeypatch, message)
     ready = Mock(return_value=True)
-    node = NodeProcess()
-    try:
-        node.start(["zevm"], ready, 1)
-        ready.assert_called_once_with(2)
-    finally:
-        node.stop()
+    node.start(["zevm"], ready, 1)
+    ready.assert_called_once_with(port)
 
 
-def test_split_listener_line_survives_log_scan_boundary(child, monkeypatch):
+def test_split_listener_line_survives_log_scan_boundary(node, monkeypatch):
     partial = b"listener bound address=[::1]:333 allow_engine_"
     reader = announce(monkeypatch, b"log\n" + partial, partial + b"methods=false")
     ready = Mock(return_value=True)
-    node = NodeProcess()
-    try:
-        node.start(["zevm"], ready, 1)
-        assert reader.call_args.args[-1] == 4
-        ready.assert_called_once_with(333)
-    finally:
-        node.stop()
+    node.start(["zevm"], ready, 1)
+    assert reader.call_args.args[-1] == 4
+    ready.assert_called_once_with(333)
 
 
-def test_retry_reuses_announced_listener_without_rereading_log(child, monkeypatch):
+def test_retry_reuses_announced_listener_without_rereading_log(node, monkeypatch):
     reader = announce(
         monkeypatch, b"listener bound address=localhost:23 allow_engine_methods=false"
     )
     ready = Mock(side_effect=[False, True])
-    node = NodeProcess()
-    try:
-        node.start(["zevm"], ready, 1)
-        assert ready.call_args_list == [call(23), call(23)]
-        reader.assert_called_once()
-    finally:
-        node.stop()
+    node.start(["zevm"], ready, 1)
+    assert ready.call_args_list == [call(23), call(23)]
+    reader.assert_called_once()
+
+
+@pytest.mark.parametrize("install_before_start", [True, False], ids=["before-start", "after-start"])
+def test_stop_preserves_application_sigterm_handler(node, monkeypatch, install_before_start):
+    announce(monkeypatch, b"listener bound address=localhost:23 allow_engine_methods=false")
+    application_handler = Mock()
+    if install_before_start:
+        monkeypatch.setattr(process.signal, "getsignal", lambda signum: application_handler)
+
+    node.start(["zevm"], lambda port: True, 1)
+    if install_before_start:
+        process.signal.signal.assert_not_called()
+    else:
+        process.signal.signal.assert_called_once_with(signal.SIGTERM, process._exit_on_term)
+        monkeypatch.setattr(process.signal, "getsignal", lambda signum: application_handler)
+        process.signal.signal.reset_mock()
+
+    node.stop()
+    process.signal.signal.assert_not_called()
 
 
 def test_duplicate_start_leaves_original_child_owned(child):
