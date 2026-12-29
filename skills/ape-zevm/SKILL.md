@@ -23,7 +23,7 @@ The plugin looks for the executable in this order: `zevm.binary_path` in `ape-co
 
 ## Check the setup without starting a node
 
-These checks do not start a ZEVM node. Run them before `ape test`. In a development checkout, `pytest tests/unit/test_skill.py` compares the output of both offline Python examples below with the expected text. It substitutes a temporary executable for `ZEVM_BIN` and normalizes the temporary paths.
+These checks do not start a ZEVM node. Run them before `ape test`. In a development checkout, `pytest tests/unit/test_skill.py` compares the output of both offline Python examples below with the expected text. The suite also checks the defaults below against the plugin configuration and runs the fork example through `build_command()` without contacting the upstream. It substitutes a temporary executable for `ZEVM_BIN` and normalizes the temporary paths.
 
 Ape sees the plugin and its networks:
 
@@ -121,8 +121,8 @@ zevm:
 | `mnemonic` | Ape's test mnemonic | Mnemonic for the test accounts. Use a throwaway one. |
 | `hd_path` | `m/44'/60'/0'/0` | Derivation root. Ape appends the account index. |
 | `number_of_accounts` | `10` | Funded test accounts, 10,000 ETH each. |
-| `fork.url` | upstream provider URL | HTTP or HTTPS endpoint to fork from. |
-| `fork.block_number` | upstream head | Block to pin the fork to. |
+| `fork.url` | unset | On a fork network, defaults to the upstream provider’s URL. A local node starts without a fork unless you supply a URL. |
+| `fork.block_number` | unset | Block to pin the fork to. Omit this key to fork at the upstream head. |
 | `datadir` | unset | Directory for disk state. |
 | `storage_engine` | node default | `flat_lsm` or `legacy_disk`. Needs `datadir`. |
 | `cache_mb` | node default | RAM cache in MiB, at least 16. Needs `datadir`. |

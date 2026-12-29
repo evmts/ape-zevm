@@ -3,13 +3,16 @@
 import contextlib
 import io
 import re
+import sys
 from pathlib import Path
 
 import pytest
 import yaml
+from ape import networks
+from ape.utils.testing import DEFAULT_TEST_MNEMONIC
 
 from ape_zevm import exceptions
-from ape_zevm.config import ForkConfig, ZevmConfig
+from ape_zevm.config import ZevmConfig
 from ape_zevm.provider import ZevmForkProvider
 
 ROOT = Path(__file__).parents[2]
@@ -21,16 +24,6 @@ FENCE = re.compile(r"^```(\w+)\n(.*?)^```$", re.M | re.S)
 
 def blocks(text: str, language: str) -> list[str]:
     return [body for name, body in FENCE.findall(text) if name == language]
-
-
-def config_keys() -> set[str]:
-    keys = set(ZevmConfig.model_fields) - {"fork"}
-    return keys | {f"fork.{name}" for name in ForkConfig.model_fields}
-
-
-def table_keys(text: str, heading: str) -> set[str]:
-    table = text.split(heading, 1)[1].split("\n\n", 1)[0]
-    return set(re.findall(r"^\| `([a-z_.0-9]+)` \|", table, re.M))
 
 
 def test_frontmatter_names_the_skill_directory():
@@ -48,9 +41,87 @@ def test_install_command_matches_readme_and_no_pypi_install_is_documented():
         assert not [code for code in blocks(text, "sh") if re.search(r"install ape-zevm\b", code)]
 
 
-def test_key_tables_list_every_setting():
-    assert table_keys(SKILL, "| Key | Default | Meaning |") == config_keys()
-    assert table_keys(README, "| Key under `zevm` |") == config_keys()
+@pytest.mark.parametrize(
+    ("text", "header"),
+    [(SKILL, "| Key | Default | Meaning |"), (README, "| Key under `zevm` |")],
+    ids=["skill", "readme"],
+)
+def test_documented_defaults_match_the_plugin(text, header):
+    settings = ZevmConfig().model_dump()
+    fork = settings.pop("fork")
+    settings.update({f"fork.{k}": v for k, v in fork.items()})
+    rows = text.split(header, 1)[1].split("\n\n", 1)[0].splitlines()[2:]
+    assert len(rows) == len(settings)
+    table = {}
+    for row in rows:
+        _, key, default, *_ = row.split("|")
+        table[key.strip().strip("`")] = default.strip()
+    assert table.keys() == settings.keys()
+    for key, value in settings.items():
+        if key == "mnemonic":
+            if text == SKILL:
+                assert value == DEFAULT_TEST_MNEMONIC
+                expected = "Ape's test mnemonic"
+            else:
+                assert value.split() == ["test"] * 11 + ["junk"]
+                expected = "`test` × 11 + `junk`"
+        elif value is None:
+            delegated = {
+                "evm_version",
+                "gas_limit",
+                "storage_engine",
+                "cache_mb",
+                "history_retention",
+            }
+            expected = "node default" if key in delegated else "unset"
+        else:
+            rendered = str(value).lower() if isinstance(value, bool) else str(value)
+            expected = f"`{rendered}`"
+        assert table[key] == expected, key
+
+
+def local_args(settings):
+    provider = networks.ethereum.local.get_provider(
+        "zevm", provider_settings={**settings, "binary_path": sys.executable}
+    )
+    try:
+        return provider.build_command()[1:]
+    finally:
+        provider.disconnect()
+
+
+@pytest.mark.parametrize("text", [SKILL, README], ids=["skill", "readme"])
+def test_fork_example_pins_the_documented_block_without_contacting_an_upstream(text):
+    configs = [yaml.safe_load(body).get("zevm", {}) for body in blocks(text, "yaml")]
+    (example,) = [cfg for cfg in configs if "fork" in cfg]
+    base = ["--host", "127.0.0.1", "--port", "0"]
+    assert local_args({}) == base
+    assert local_args(example) == [
+        *base,
+        "--fork-url",
+        "https://your-archive-node.example/rpc",
+        "--fork-block-number",
+        "21000000",
+    ]
+
+
+def test_readme_persistent_storage_example_builds_the_documented_command():
+    configs = [yaml.safe_load(body).get("zevm", {}) for body in blocks(README, "yaml")]
+    (example,) = [cfg for cfg in configs if "datadir" in cfg]
+    args = local_args(example)
+    assert len(args) == 20
+    assert dict(zip(args[::2], args[1::2], strict=True)) == {
+        "--host": "127.0.0.1",
+        "--port": "0",
+        "--datadir": str(Path.home() / ".local/share/ape-zevm/dev"),
+        "--storage-engine": "flat_lsm",
+        "--cache-mb": "256",
+        "--history-retention": "10064",
+        "--era1-dir": "/path/to/era1",
+        "--metrics-port": "6060",
+        "--debug-shadow-rpc": "http://127.0.0.1:18545/",
+        "--debug-shadow-dump": "shadow-diff-dump.json",
+    }
 
 
 def test_yaml_examples_validate():

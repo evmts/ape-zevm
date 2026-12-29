@@ -73,7 +73,7 @@ ethereum:
     default_provider: zevm
 ```
 
-All keys under `zevm` are validated strictly (`extra="forbid"`):
+Unknown keys under `zevm` are rejected (`extra="forbid"`). The defaults below apply before the provider resolves network settings. A node default means the plugin omits that flag.
 
 | Key under `zevm` | Default | ZEVM CLI flag | Meaning |
 | --- | --- | --- | --- |
@@ -87,8 +87,8 @@ All keys under `zevm` are validated strictly (`extra="forbid"`):
 | `mnemonic` | `test` × 11 + `junk` | `--genesis` | Development mnemonic for Ape signing accounts. |
 | `hd_path` | `m/44'/60'/0'/0` | `--genesis` | Derivation root; Ape appends the account index. |
 | `number_of_accounts` | `10` | `--genesis` | Positive count of funded Ape signing accounts (`10,000 ETH` each). |
-| `fork.url` | upstream provider URL | `--fork-url` | HTTP(S) upstream endpoint. Required explicitly when pinning `fork.block_number` on `ethereum:local`. |
-| `fork.block_number` | upstream head | `--fork-block-number` | Non-negative upstream block number (`0` to `2^64 - 1`). |
+| `fork.url` | unset | `--fork-url` | On a fork network, the plugin uses the upstream provider’s URL unless you supply one. On `ethereum:local`, no fork starts by default. Pinning a block there requires a URL. |
+| `fork.block_number` | unset | `--fork-block-number` | Pin a block (`0` to `2^64 - 1`). Without a pin, a fork starts at the upstream head. |
 | `datadir` | unset | `--datadir` | Directory for persistent disk state. Required when setting `storage_engine`, `cache_mb`, or `era1_dir`. |
 | `storage_engine` | node default | `--storage-engine` | Disk storage backend: `flat_lsm` or `legacy_disk`. Requires `datadir`. |
 | `cache_mb` | node default | `--cache-mb` | Bounded RAM cache budget in MiB (`>= 16`). Requires `datadir`. |
@@ -118,6 +118,8 @@ zevm:
   debug_shadow_rpc: http://127.0.0.1:18545
   debug_shadow_dump: ./shadow-diff-dump.json
 ```
+
+The plugin expands `~` in the data directory. It forwards `--cache-mb 256`, `--history-retention 10064` and `--metrics-port 6060` to ZEVM.
 
 Configuring `storage_engine`, `cache_mb`, or `era1_dir` without `datadir` fails validation immediately (`ValueError`).
 
